@@ -1,7 +1,7 @@
 // red-1: authored mission data for the web01 training incident.
 // Export: RED_1. Install in data/missions/red-1.js.
 // Requires the red-handoff-v1 consumer contract described in red-missions-integration.md.
-// The current legacy matcher ignores these guards: do not register until supported.
+// features/mission-engine.js enforces the objective and completion guards.
 // This module does not execute commands, mutate guests, make requests, or grant rewards.
 // Keep briefing, hints and command output here; share only the separate handoff card.
 import { VMS } from '../commands.js';

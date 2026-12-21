@@ -49,7 +49,7 @@ export const BLUE_1 = Object.freeze({
   // The handoff slots Blue 1 reads (R1-c is optional and has no Blue question).
   expects: Object.freeze(['R1-a', 'R1-b', 'R2-a', 'R2-b', 'R2-c']),
   briefing: Object.freeze([
-    'web01 was noisy overnight. Find out who was here, what they touched, and shut the door.',
+    'web01 was noisy this morning. Find out who was here, what they touched, and shut the door.',
     'web01 forwards its logs to this desk, so you can read them under /var/log/remote/web01/ without logging in to it. Each step opens its questions here once you have looked at the right evidence.',
     'Follow the incident-response order: understand what happened, preserve the evidence, then contain, fix and recover, and finally prove the fix holds. Closing the ticket earns the key for ubuntu-red.',
   ]),
@@ -193,7 +193,7 @@ export const BLUE_1 = Object.freeze({
       when: Object.freeze({ match: 'all', labState: FIXED }),
       hints: Object.freeze([
         'Fix the cause first: /etc/lab-maintenance.conf allows unauthenticated restores. Then recover the page from /var/backups/.',
-        'Both files belong to root on web01, so use sudo there. sed -i edits the setting in place; cp restores the backup.',
+        'The setting belongs to root on web01, so use sudo there. status.txt had been left writable by www-data (on a stock Ubuntu server the web root belongs to root), which is how the restore could change it. sed -i edits the setting in place; cp restores the backup.',
         "On web01: sudo sed -i 's/public_restore=enabled/public_restore=disabled/' /etc/lab-maintenance.conf, then sudo cp /var/backups/status.txt /var/www/html/status.txt",
       ]),
     }),

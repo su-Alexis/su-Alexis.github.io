@@ -67,7 +67,8 @@ export const WEB01 = Object.freeze({
     Object.freeze({
       id: 'ssh-invalid-denied', service: 'ssh', accounts: 'invalid',
       file: 'var/log/auth.log',
-      line: 'Oct 11 {time} web01 sshd[2102]: Invalid user {user} from {ip} port 51002',
+      // sshd writes two lines for a name it does not have: the invalid user, then the close.
+      line: 'Oct 11 {time} web01 sshd[2102]: Invalid user {user} from {ip} port 51002\nOct 11 {time} web01 sshd[2102]: Connection closed by invalid user {user} {ip} port 51002 [preauth]',
     }),
     // Red 2 (slots R2-a, R2-b, R2-c).
     Object.freeze({
