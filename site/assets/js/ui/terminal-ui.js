@@ -840,11 +840,35 @@ export function mountTerminal(primaryRoot) {
   }
 
   // Links that leave the page save first, so nothing typed just before is lost.
+  let heldAtLeave = null; // what had the keyboard, for onPageShow
   const onPageHide = () => {
     leaving = true;
+    heldAtLeave = document.activeElement;
     writeNow();
   };
   window.addEventListener('pagehide', onPageHide);
+
+  // Back or Forward can restore this page exactly as it was left (the browser's
+  // back/forward cache) without loading it again. pagehide has taken the background, the
+  // rain and btop down by then, so they start again here as on a page load. A page left by
+  // reboot() is powered off, with its shells disabled: that one loads afresh. (An ordinary
+  // load, not reload(): a refresh would also reset the machine that has started since.)
+  const onPageShow = (event) => {
+    if (!event.persisted) return;
+    if (rebooting) {
+      window.location.replace(`${window.location.origin}${window.location.pathname}`);
+      return;
+    }
+    leaving = false;
+    resumeMatrix({ reducedMotion });
+    resumeBackground({ reducedMotion });
+    const saved = btop ? null : savedBtop();
+    if (saved) openBtop(shells.get(saved.shell), saved);
+    // btop focuses its own shell as it stops and starts: the keyboard goes back to whatever had it.
+    if (heldAtLeave && heldAtLeave !== document.body && heldAtLeave.isConnected) heldAtLeave.focus({ preventScroll: true });
+    else if (document.activeElement) document.activeElement.blur();
+  };
+  window.addEventListener('pageshow', onPageShow);
 
   // ---------- Window chrome for spawned shells ----------
 
@@ -1990,6 +2014,7 @@ export function mountTerminal(primaryRoot) {
     destroy() {
       window.clearTimeout(saveTimer);
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
       for (const shell of shells.values()) shell.destroy();
     },
   };
