@@ -234,6 +234,11 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
         onLeave(from);
         log = swap(next);
         current = id;
+        // If the old page was still loading, its sequence (layers/layer1.js) would keep the
+        // new page's modules collapsed while the scroll position is set below, and a page
+        // that short cannot scroll. arrived() starts the new page's own sequence. The lab
+        // arrives hidden and at the top, so it keeps the classes until its slide ends.
+        if (!hold) html.classList.remove('boot-run', 'page-boot');
         const anchor = HASH.test(hash) ? document.getElementById(hash.slice(1)) : null;
         const top = anchor ? Math.max(0, Math.round(window.scrollY + anchor.getBoundingClientRect().top - 16)) : (push ? 0 : scroll);
         window.scrollTo({ top, behavior: 'instant' });
