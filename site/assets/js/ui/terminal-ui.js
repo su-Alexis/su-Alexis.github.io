@@ -1913,9 +1913,16 @@ export function mountTerminal(primaryRoot) {
   // startup.sh's first jobs, as the home page's load sequence starts.
   startupShells();
 
+  let swapped = false; // core/router.js has brought another page in (arrive)
   const ready = () => {
     if (isReady) return;
     isReady = true;
+    // tty1 takes the keyboard on a page load. After an in-place swap the visitor may already
+    // be typing in another shell, tabbing through links or looking at a screenshot, so it
+    // only takes the keyboard when nothing else on the page has it. Read before the shells
+    // and the lab's autostart below, which move the focus themselves.
+    const held = document.activeElement;
+    const free = !swapped || !held || held === document.body || held.id === 'content' || primaryRoot.contains(held);
     // The startup boot's extra room and opening are for that one boot only
     // (startupShells): a later page's load sequence must not open these windows again.
     html.classList.remove('startup-shells');
@@ -1923,7 +1930,7 @@ export function mountTerminal(primaryRoot) {
     for (const shell of shells.values()) shell.ready();
     for (const hook of readyHooks.splice(0)) hook();
     const finePointer = Boolean(window.matchMedia) && window.matchMedia('(pointer: fine)').matches;
-    if (finePointer) shells.get('tty1').focus();
+    if (finePointer && free) shells.get('tty1').focus();
     // The lab gives the VM the screen: once the page has loaded, tty1 parks itself
     // (owner request). It stays one click away on its title bar.
     if (page === 'lab') parkAll();
@@ -1973,6 +1980,7 @@ export function mountTerminal(primaryRoot) {
   function arrive(next, logNode) {
     if (!Object.hasOwn(PAGES, next)) return;
     page = next;
+    swapped = true;
     cwd = PAGES[page].cwd;
     if (state.pwd && state.pwd !== cwd) state.oldpwd = state.pwd;
     state.pwd = cwd;
