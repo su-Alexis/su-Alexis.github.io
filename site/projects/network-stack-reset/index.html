@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Network Stack Reset | Alexis Pontious</title>
-  <meta name="description" content="A full Windows TCP/IP, IPv6, Winsock and proxy reset that backs up first and verifies after the reboot.">
+  <meta name="description" content="A full Windows TCP/IP, IPv6, Winsock and WinHTTP proxy reset that saves your network settings first, with a verify mode for after the reboot.">
   <link rel="icon" type="image/png" href="../../assets/media/icons/logo-64.png">
   <!-- Classic blocking script: starts the short page load sequence before first paint. -->
   <script src="../../assets/js/layers/layer1.js"></script>
@@ -64,16 +64,16 @@
             <p class="project-stack">Batch · PowerShell · netsh · Windows Networking</p>
             <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
             <div class="identity-summary">
-              <p>Network Stack Reset is the heavy option for when Windows networking is truly broken. It resets TCP/IP, IPv6, Winsock and proxy settings, then reboots.</p>
-              <p>Before it changes anything it backs up the netsh configuration, the Winsock provider list and any hand-set DNS servers, and it restores those DNS servers after the reset. Gateway, internet and DNS tests run before the reset, and a verify mode repeats them after the reboot, all in the same log.</p>
+              <p>Network Stack Reset is the heavy option for when Windows networking is truly broken. It resets TCP/IP, IPv6, Winsock and the WinHTTP proxy, and needs a reboot to finish.</p>
+              <p>Before it changes anything it backs up the netsh configuration, the Winsock provider list and any hand-set IPv4 DNS servers, and it restores those DNS servers after the reset. A static IP address, gateway or route is saved in the backup but not put back for you. Gateway, internet and DNS tests run before the reset, and a verify mode you run after the reboot repeats them in the same log.</p>
             </div>
             <div class="overview-columns">
               <div class="area">
                 <h2>Key Features</h2>
                 <ul class="area-list">
-                  <li>Full reset of TCP/IP, IPv6, Winsock and proxy settings</li>
-                  <li>Backs up netsh config, Winsock providers and manual DNS, then restores the DNS servers</li>
-                  <li>Gateway, internet and DNS tests before the reset; verify mode after the reboot</li>
+                  <li>Full reset of TCP/IP, IPv6, Winsock and the WinHTTP proxy</li>
+                  <li>Backs up netsh config, Winsock providers and manual IPv4 DNS, then restores the DNS servers</li>
+                  <li>Gateway, internet and DNS tests before the reset; a verify mode to run after the reboot</li>
                   <li>Menu with reset, dry run and verify modes</li>
                   <li>Optional firewall reset</li>
                   <li>Choice of restart, shutdown or neither when finished</li>

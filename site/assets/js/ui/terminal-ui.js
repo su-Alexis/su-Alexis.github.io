@@ -238,7 +238,11 @@ export function mountTerminal(primaryRoot) {
   const state = restoreTerminalState(stored);
   // A fresh machine places tty1 by device: detached in the top-left on desktops,
   // docked at the top on phones and small screens. Later moves are kept as usual.
-  if (stored === undefined) state.shells[0].window = defaultPlacement();
+  // On a touch tablet tty1 then follows the automatic layout (arrange) from any first page,
+  // not only from Home's startup.sh: turned to portrait it docks instead of staying over the
+  // modules, and turned back it floats again, until the visitor moves it. A desktop's tty1
+  // keeps its place, as before.
+  if (stored === undefined) state.shells[0].window = { ...defaultPlacement(), auto: touchTablet() };
   // Shells carried over from an earlier page skip the window-open animation
   // (terminal.css). This runs before first paint because app.js is render-blocking.
   if (stored !== undefined) document.documentElement.classList.add('shells-resumed');
@@ -1237,7 +1241,10 @@ export function mountTerminal(primaryRoot) {
     let drag = null;
     listen(bar, 'pointerdown', (event) => {
       if (event.button !== 0 || event.target.closest('button')) return;
-      if (!shellState.window.floating) setFloating(true);
+      if (!shellState.window.floating) {
+        shellState.window.auto = false; // popped out by hand: arrange must not dock it again
+        setFloating(true);
+      }
       const win = shellState.window;
       // Keep the grab point on the (possibly just shrunk) title bar.
       const dx = Math.max(8, Math.min(event.clientX - win.x, win.w - 48));

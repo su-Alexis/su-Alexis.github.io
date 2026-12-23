@@ -1500,11 +1500,14 @@ export function runGuest(guest, raw) {
     const echoes = [];
     const results = [];
     let event = null;
+    let changed = false;
     for (const part of parts) {
       const result = runOne(guest, part);
       lines.push(...result.lines);
       echoes.push(result.echo);
       results.push(...(result.results || []));
+      // One command that changed the files is enough: layer2.js saves them only when told.
+      if (result.changed) changed = true;
       // A blue screen ends the line there; nothing after it runs.
       if (result.event === 'crash') {
         event = 'crash';
@@ -1513,7 +1516,7 @@ export function runGuest(guest, raw) {
       if (result.event) event = result.event;
     }
     const echo = echoes.length && echoes.every((value) => typeof value === 'string' && value) ? echoes.join('; ') : null;
-    return { lines, echo, clear: false, results, ...(event ? { event } : {}) };
+    return { lines, echo, clear: false, results, ...(event ? { event } : {}), ...(changed ? { changed: true } : {}) };
   }
   // cmd1 && cmd2: each runs only if the one before it worked, as in bash.
   if (typeof raw === 'string' && raw.includes('&&') && !guest.winbows) {
@@ -1524,16 +1527,18 @@ export function runGuest(guest, raw) {
     const lines = [];
     const echoes = [];
     const results = [];
+    let changed = false;
     for (const part of parts) {
       const result = runOne(guest, part);
       lines.push(...result.lines);
       echoes.push(result.echo);
       results.push(...(result.results || []));
+      if (result.changed) changed = true; // as in the ; chain above
       // A question (apt without -y) stops the chain until it is answered.
       if (result.failed || guest.confirm) break;
     }
     const echo = echoes.every((value) => typeof value === 'string' && value) ? echoes.join(' && ') : null;
-    return { lines, echo, clear: false, results };
+    return { lines, echo, clear: false, results, ...(changed ? { changed: true } : {}) };
   }
   return runOne(guest, raw);
 }

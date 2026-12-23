@@ -71,9 +71,9 @@
               <div class="area">
                 <h2>Key Features</h2>
                 <ul class="area-list">
-                  <li>Creates a System Restore point before major changes</li>
+                  <li>Asks Windows for a System Restore point before major changes (Windows can skip it, for example when System Protection is off)</li>
                   <li>Runs DISM and SFC health and repair checks</li>
-                  <li>Removes common Windows bloatware and unnecessary AppX packages</li>
+                  <li>Clears registry keys left behind by common Windows bloatware</li>
                   <li>Applies registry-based system, explorer, keyboard, mouse, and service-related tweaks</li>
                   <li>Includes gaming-focused changes such as GameDVR-related tuning, responsiveness adjustments, and network throttling-related tweaks</li>
                   <li>Unparks CPU cores</li>
@@ -105,7 +105,7 @@
           <div class="module-bar"><span>module // notes</span><span class="module-state"><span class="status-dot" aria-hidden="true"></span>online</span></div>
           <div class="module-body">
             <h2 id="notes-heading">Notes</h2>
-            <p>Archived: this earlier version is kept for reference. Its successor is <a href="../wingg/">WindowsGG</a>, a rebuilt third generation of the script.</p>
+            <p>Archived: this earlier version is kept for reference. Its successor is <a href="../wingg/">WindowsGG</a>, a rebuilt third generation of the script. Known bug in this version: its app removal step stops on a bad filter, so no apps are removed. WindowsGG fixes that.</p>
             <p>This is an opinionated tuning script intended for users who want more control over Windows behavior. Some changes are aggressive by design, so the project is best presented as a practical automation and tuning tool rather than a guaranteed performance booster.</p>
           </div>
         </section>
@@ -119,8 +119,8 @@
                 <figcaption>Main Script Start</figcaption>
               </figure>
               <figure class="shot-tile">
-                <a class="shot-link" href="#shot-2"><img src="../../assets/media/images/projects/windows-debloat-and-optimize/bloat-removal.jpg" alt="Script output removing preinstalled Windows AppX packages" width="1400" height="1359" loading="lazy" decoding="async"></a>
-                <figcaption>Bloat Removal</figcaption>
+                <a class="shot-link" href="#shot-2"><img src="../../assets/media/images/projects/windows-debloat-and-optimize/bloat-removal.jpg" alt="Script output: the system file check finishing, registry keys left by bloatware being removed, then Cortana, Bing search and feedback being turned off" width="1400" height="1359" loading="lazy" decoding="async"></a>
+                <figcaption>Bloat Cleanup</figcaption>
               </figure>
               <figure class="shot-tile">
                 <a class="shot-link" href="#shot-3"><img src="../../assets/media/images/projects/windows-debloat-and-optimize/scheduled-tasks.jpg" alt="Script output disabling telemetry and other scheduled tasks" width="1400" height="1360" loading="lazy" decoding="async"></a>
@@ -139,7 +139,7 @@
                 <figcaption>Net Cleaner</figcaption>
               </figure>
               <figure class="shot-tile">
-                <a class="shot-link" href="#shot-7"><img src="../../assets/media/images/projects/windows-debloat-and-optimize/end.jpg" alt="Script finishing with a summary and completion message" width="1400" height="1356" loading="lazy" decoding="async"></a>
+                <a class="shot-link" href="#shot-7"><img src="../../assets/media/images/projects/windows-debloat-and-optimize/end.jpg" alt="End of the run: the network stack reset, the power plan set to High Performance, and the prompt asking whether to reboot" width="1400" height="1356" loading="lazy" decoding="async"></a>
                 <figcaption>Main Script End</figcaption>
               </figure>
             </div>
@@ -166,11 +166,11 @@
       <a href="#shot-2">Next &gt;</a>
     </nav>
   </div>
-  <div class="lightbox" id="shot-2" role="dialog" aria-label="Screenshot 2 of 7: Bloat Removal">
+  <div class="lightbox" id="shot-2" role="dialog" aria-label="Screenshot 2 of 7: Bloat Cleanup">
     <a class="lightbox-backdrop" href="#module-screenshots" aria-label="Close screenshot"></a>
     <figure class="lightbox-figure">
-      <img src="../../assets/media/images/projects/windows-debloat-and-optimize/bloat-removal.jpg" alt="Script output removing preinstalled Windows AppX packages" width="1400" height="1359" loading="lazy" decoding="async">
-      <figcaption>Bloat Removal · 2 / 7</figcaption>
+      <img src="../../assets/media/images/projects/windows-debloat-and-optimize/bloat-removal.jpg" alt="Script output: the system file check finishing, registry keys left by bloatware being removed, then Cortana, Bing search and feedback being turned off" width="1400" height="1359" loading="lazy" decoding="async">
+      <figcaption>Bloat Cleanup · 2 / 7</figcaption>
     </figure>
     <nav class="lightbox-nav" aria-label="Screenshot navigation">
       <a href="#shot-1">&lt; Prev</a>
@@ -229,7 +229,7 @@
   <div class="lightbox" id="shot-7" role="dialog" aria-label="Screenshot 7 of 7: Main Script End">
     <a class="lightbox-backdrop" href="#module-screenshots" aria-label="Close screenshot"></a>
     <figure class="lightbox-figure">
-      <img src="../../assets/media/images/projects/windows-debloat-and-optimize/end.jpg" alt="Script finishing with a summary and completion message" width="1400" height="1356" loading="lazy" decoding="async">
+      <img src="../../assets/media/images/projects/windows-debloat-and-optimize/end.jpg" alt="End of the run: the network stack reset, the power plan set to High Performance, and the prompt asking whether to reboot" width="1400" height="1356" loading="lazy" decoding="async">
       <figcaption>Main Script End · 7 / 7</figcaption>
     </figure>
     <nav class="lightbox-nav" aria-label="Screenshot navigation">
