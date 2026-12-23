@@ -325,7 +325,8 @@ export function mountTerminal(primaryRoot) {
         y += TERMINAL_WINDOW.barHeight + BAR_SLOT.gap;
       }
       const slot = { x, y, w: BAR_SLOT.w };
-      window.setTimeout(() => shell.parkBeside(slot), delay);
+      // Only while still on the lab: the visitor may have gone back in the meantime.
+      window.setTimeout(() => { if (page === 'lab') shell.parkBeside(slot); }, delay);
       x += BAR_SLOT.w + BAR_SLOT.gap;
       delay += BAR_SLOT.stagger;
     }
@@ -702,6 +703,9 @@ export function mountTerminal(primaryRoot) {
     loadLayer('workstation')
       .then((module) => {
         layer2 = module;
+        // The visitor left while it loaded: its stage is gone, and starting a guest from
+        // another page would navigate back to the lab (startVm).
+        if (page !== 'lab' || !stage.isConnected) return;
         const primary = shells.get('tty1');
         // The library, dock and window buttons run fixed 'vm ...' lines in tty1, so the shell
         // shows the same lines as typing them (the engine validates them like typed input).
@@ -715,7 +719,7 @@ export function mountTerminal(primaryRoot) {
           // doc's launch default), as the last step of the lab's loading sequence (owner
           // request). tty1 logs it once the page log is in, just before it parks.
           whenReady(() => primary.afterTyping(() => {
-            if (module.runningGuests().length > 0) return;
+            if (page !== 'lab' || module.runningGuests().length > 0) return;
             for (const vm of VMS.filter((entry) => entry.autostart)) {
               primary.print([{ kind: 'ok', text: `[ ok ] autostart: ${vm.id} (${vm.image})` }]);
               startVm(vm.id, primary);
@@ -1121,6 +1125,7 @@ export function mountTerminal(primaryRoot) {
       const from = { x: win.x, y: win.y, w: win.w, h: win.h };
       const to = clampWindow({ ...win, x: slot.x, y: slot.y, w: slot.w, h: barHeight() }, window.innerWidth, window.innerHeight);
       glide(from, { x: to.x, y: to.y, w: to.w, h: barHeight() }, () => {
+        if (page !== 'lab') return; // left mid-glide: the window stays open where it was
         Object.assign(shellState.window, { home: from, x: to.x, y: to.y, w: to.w, minimized: true, parked: true });
         applyWindow();
         save();
@@ -1728,6 +1733,7 @@ export function mountTerminal(primaryRoot) {
           if (done || !alive) return;
           done = true;
           root.classList.remove('is-parking');
+          if (page !== 'lab') return; // left while it was parking: it stays open
           shellState.window.minimized = true;
           shellState.window.parked = true;
           applyWindow();
@@ -1737,7 +1743,7 @@ export function mountTerminal(primaryRoot) {
           window.setTimeout(() => root.classList.remove('is-parked'), 400);
         };
         const go = () => {
-          if (!alive || shellState.window.minimized) return;
+          if (!alive || page !== 'lab' || shellState.window.minimized) return;
           if (reducedMotion) {
             finish();
             return;
@@ -1963,6 +1969,9 @@ export function mountTerminal(primaryRoot) {
     showUser();
     save();
     isReady = false;
+    // Whatever the last page still had waiting for its load to end (the lab's autostart)
+    // belongs to that page, not this one.
+    readyHooks.length = 0;
     // The lab builds its hypervisor again (Layer 2), as on a page load.
     if (page === 'lab') hypervisorWork('hypervisord --resume --vms saved', 38, 4.2);
     mountLab();
