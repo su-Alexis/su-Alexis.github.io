@@ -222,10 +222,10 @@
               <ul class="tool-grid">
                 <li class="tool">
                   <p class="tool-name">Windows Cleanup <code class="tool-file">cleanup_main.bat</code></p>
-                  <p>A scan-first cleanup tool. It measures every cache it can clear and lists apps that have stopped responding, then lets you choose from a six-option menu. Nothing is deleted until you pick. <a class="read-more" href="projects/windows-cleanup/">Read more…</a></p>
+                  <p>A scan-first cleanup tool. It measures the temp and cache folders it clears and lists apps that have stopped responding, then lets you choose from a six-option menu. Nothing is deleted until you pick. <a class="read-more" href="projects/windows-cleanup/">Read more…</a></p>
                   <ul class="area-list">
                     <li>Before/after free-space report, plus a re-scan that flags files locked by running apps</li>
-                    <li>Refuses drive roots, system folders and browser profiles; never closes core OS processes</li>
+                    <li>Refuses drive roots and system folders, and never closes core OS processes; browser profiles are not on its list</li>
                     <li>Old Downloads go to the Recycle Bin, and only after typing DELETE to confirm</li>
                   </ul>
                   <p class="tool-shows">Shows: safe-by-default design, Windows internals, AV-aware scripting</p>
@@ -235,9 +235,9 @@
                 </li>
                 <li class="tool">
                   <p class="tool-name">Network Stack Reset <code class="tool-file">net-reset-reboot.bat</code></p>
-                  <p>A full TCP/IP, IPv6, Winsock and proxy reset for when Windows networking is truly broken. It backs up everything first and checks the result after the reboot. <a class="read-more" href="projects/network-stack-reset/">Read more…</a></p>
+                  <p>A full TCP/IP, IPv6, Winsock and WinHTTP proxy reset for when Windows networking is truly broken. It saves your network settings first, and a verify mode checks the result after the reboot. <a class="read-more" href="projects/network-stack-reset/">Read more…</a></p>
                   <ul class="area-list">
-                    <li>Saves netsh config, the Winsock provider list and hand-set DNS servers, then restores the DNS servers</li>
+                    <li>Saves netsh config, the Winsock provider list and hand-set IPv4 DNS servers, then restores the DNS servers</li>
                     <li>Tests gateway, internet and DNS before the reset; a verify mode repeats them after the reboot</li>
                     <li>Refuses to run over Remote Desktop unless forced, since it would cut the session</li>
                   </ul>
@@ -248,11 +248,11 @@
                 </li>
                 <li class="tool">
                   <p class="tool-name">Network Refresh <code class="tool-file">net-reset-lite.bat</code></p>
-                  <p>The lighter sibling: clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then proves whether it worked. <a class="read-more" href="projects/network-refresh/">Read more…</a></p>
+                  <p>The lighter sibling: clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then checks whether it worked. <a class="read-more" href="projects/network-refresh/">Read more…</a></p>
                   <ul class="area-list">
                     <li>Checks with Test-Connection and Resolve-DnsName, since ipconfig, nslookup and ping can report false success</li>
-                    <li>Optional adapter restart touches physical adapters only, so VMware and Hyper-V networks keep running</li>
-                    <li>Rejects unknown options and escapes quotes when elevating; returns exit codes other scripts can use</li>
+                    <li>Optional adapter restart touches physical adapters only and leaves VMware and Hyper-V adapters alone</li>
+                    <li>Rejects unknown options and escapes quotes when elevating; returns exit codes other scripts can use when it is started as administrator</li>
                   </ul>
                   <p class="tool-shows">Shows: diagnostic rigour, input validation, tools other scripts can call</p>
                   <ul class="link-list">

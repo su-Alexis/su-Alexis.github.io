@@ -64,7 +64,7 @@
             <p class="project-stack">PowerShell · Windows Internals · Registry · Security Hardening · Gaming Performance</p>
             <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
             <div class="identity-summary">
-              <p>WindowsGG is a one-shot baselining script for a freshly installed Windows 10 or 11 gaming PC. It debloats, applies a set of performance, privacy and security-hardening changes, and writes the three Utility Tools and a God Mode folder to the Desktop on its way out.</p>
+              <p>WindowsGG is a one-shot baselining script for a freshly installed Windows 10 or 11 gaming PC. It debloats, applies a set of performance, privacy and security-hardening changes, and writes the three Utility Tools and a God Mode folder to the Desktop.</p>
               <p>It is the third generation of the Debloat &amp; Optimize line, which is now archived. Every step runs through one harness that prints OK, PARTIAL or ERROR, counts and surfaces errors per step instead of swallowing them, times each step and ends with a run summary. A full transcript of every run is kept.</p>
               <p>It is built on Sycnex&#x27;s Windows10Debloater (MIT) and uses Dan Pollock&#x27;s hosts file for the blocklist step, both credited in the script.</p>
             </div>
@@ -72,13 +72,13 @@
               <div class="area">
                 <h2>Key Features</h2>
                 <ul class="area-list">
-                  <li>Debloat with a whitelist sweep for all users plus curated sponsored-app patterns, removing both per-user and provisioned packages</li>
-                  <li>Two protection lists (89 entries) checked before anything is removed, keeping Xbox and Game Pass, codecs, accessibility tools, Store apps and Edge (WebView2)</li>
+                  <li>Debloat from a named list of 40 app patterns, removing both per-user and provisioned packages and skipping anything that is part of Windows</li>
+                  <li>Surveys what else is installed against two keep lists (97 entries) and reports anything it does not recognise instead of removing it; Xbox and Game Pass, codecs, accessibility tools, the Store and Edge (WebView2) stay</li>
                   <li>Privacy and telemetry: Recall and Windows AI, Copilot, Cortana, activity history, error reporting and Edge telemetry turned off</li>
-                  <li>Gaming and performance: GPU priority, MMCSS and GameDVR tuning, CPU unparking, Nagle-related changes, High Performance power plan</li>
+                  <li>Gaming and performance: GPU priority, MMCSS and GameDVR tuning, CPU unparking, Nagle-related changes, Ultimate Performance power plan</li>
                   <li>Security hardening: SMBv1 and guest auth, LLMNR, mDNS and NetBIOS-NS, WDigest off, LSA protection on, PowerShell v2 engine removed, AutoRun and legacy remote access disabled</li>
-                  <li>Network: hosts blocklist, encrypted DNS over HTTPS, network stack reset</li>
-                  <li>Safety: restore point first, hosts file backed up and swapped in only after verification, verified idempotent across consecutive runs</li>
+                  <li>Network: hosts blocklist, Cloudflare DNS (encrypted over HTTPS on Windows 11), network stack reset</li>
+                  <li>Safety: restore point first, hosts file backed up and swapped in only after verification</li>
                 </ul>
               </div>
               <div class="area">
@@ -87,7 +87,7 @@
                   <li>PowerShell automation at scale with a consistent step harness and reporting</li>
                   <li>Windows hardening grounded in real attack surface (SMB, name-resolution poisoning, credential storage)</li>
                   <li>Debugging and fixing long-hidden defects across generations of a script</li>
-                  <li>Honest documentation of known limits and a diagnosed antivirus false positive</li>
+                  <li>Honest documentation of known limits, including an antivirus false positive whose exact cause is still unknown</li>
                   <li>Safe testing habits: validated in a VMware guest before any host use</li>
                 </ul>
               </div>
@@ -102,7 +102,7 @@
           <div class="module-bar"><span>module // notes</span><span class="module-state"><span class="status-dot" aria-hidden="true"></span>online</span></div>
           <div class="module-body">
             <h2 id="notes-heading">Notes</h2>
-            <p>Windows Defender flags the script as a trojan; it is a diagnosed false positive (the hosts blocklist and the embedded cleanup payload together trip the classifier, either one alone scans clean). It has been validated across 13 runs in a VMware guest, not yet on real hardware, and it makes substantial, persistent changes, so it is meant for a freshly reformatted machine. It succeeds the archived Windows 10/11 Debloat &amp; Optimize.</p>
+            <p>Windows Defender used to flag the script as a trojan. That false positive stopped on October 21, 2026, after two small edits to the embedded cleanup tool; which one mattered is not known, so a later change could bring it back. It has been validated across 13 runs in a VMware guest, not yet on real hardware, and it makes substantial, persistent changes, so it is meant for a freshly reformatted machine: it sets DNS to Cloudflare, its network reset clears a static IP address or WinHTTP proxy you set by hand, and with Secure Boot on, LSA protection is locked in UEFI, so undoing it takes more than a registry change. It succeeds the archived Windows 10/11 Debloat &amp; Optimize.</p>
           </div>
         </section>
         <section class="module module-wide boot-step step-3" id="module-screenshots" aria-labelledby="screenshots-heading">

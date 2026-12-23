@@ -25,7 +25,7 @@ export const PROJECT_READMES = Object.freeze({
     file: 'winGG10&11.ps1',
     stack: 'PowerShell · Windows Internals · Registry · Security Hardening · Gaming Performance',
     status: 'ACTIVE',
-    summary: 'WindowsGG is a one-shot baselining script for a freshly installed Windows 10 or 11 gaming PC. It debloats, applies a set of performance, privacy and security-hardening changes, and writes the three Utility Tools and a God Mode folder to the Desktop on its way out.',
+    summary: 'WindowsGG is a one-shot baselining script for a freshly installed Windows 10 or 11 gaming PC. It debloats, applies a set of performance, privacy and security-hardening changes, and writes the three Utility Tools and a God Mode folder to the Desktop.',
     repo: 'su-Alexis/winGG10-11',
   }),
   debloat: Object.freeze({
@@ -46,21 +46,21 @@ export const PROJECT_READMES = Object.freeze({
     file: 'cleanup_main.bat',
     stack: 'Batch · PowerShell · Disk Cleanup · Registry · Windows Internals',
     status: 'ACTIVE',
-    summary: 'Windows Cleanup is a batch script that treats cleanup as a two-step job: look first, then act. It measures every cache it can clear and lists applications that have stopped responding, then offers a six-option menu. Nothing is deleted until you pick.',
+    summary: 'Windows Cleanup is a batch script that treats cleanup as a two-step job: look first, then act. It measures the temp and cache folders it clears and lists applications that have stopped responding, then offers a six-option menu. Nothing is deleted until you pick.',
     repo: 'su-Alexis/Windows-Cleanup',
   }),
   'net-reset': Object.freeze({
     file: 'net-reset-reboot.bat',
     stack: 'Batch · PowerShell · netsh · Windows Networking',
     status: 'ACTIVE',
-    summary: 'Network Stack Reset is the heavy option for when Windows networking is truly broken. It resets TCP/IP, IPv6, Winsock and proxy settings, then reboots.',
+    summary: 'Network Stack Reset is the heavy option for when Windows networking is truly broken. It resets TCP/IP, IPv6, Winsock and the WinHTTP proxy, and needs a reboot to finish.',
     repo: 'su-Alexis/Network-Stack-Reset',
   }),
   'net-refresh': Object.freeze({
     file: 'net-reset-lite.bat',
     stack: 'Batch · PowerShell · netsh · Windows Networking',
     status: 'ACTIVE',
-    summary: 'Network Refresh is the first thing to try when a connection misbehaves. It clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then proves whether it worked. If the network is still down, it points to Network Stack Reset.',
+    summary: 'Network Refresh is the first thing to try when a connection misbehaves. It clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then checks whether it worked. If the network is still down, it points to Network Stack Reset.',
     repo: 'su-Alexis/Network-Refresh',
   }),
 });

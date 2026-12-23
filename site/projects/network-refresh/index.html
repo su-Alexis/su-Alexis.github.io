@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Network Refresh | Alexis Pontious</title>
-  <meta name="description" content="A no-reboot Windows network refresh that clears DNS, NetBIOS, ARP and route caches, renews DHCP and proves the result.">
+  <meta name="description" content="A no-reboot Windows network refresh that clears DNS, NetBIOS, ARP and route caches, renews DHCP and checks the result.">
   <link rel="icon" type="image/png" href="../../assets/media/icons/logo-64.png">
   <!-- Classic blocking script: starts the short page load sequence before first paint. -->
   <script src="../../assets/js/layers/layer1.js"></script>
@@ -64,7 +64,7 @@
             <p class="project-stack">Batch · PowerShell · netsh · Windows Networking</p>
             <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
             <div class="identity-summary">
-              <p>Network Refresh is the first thing to try when a connection misbehaves. It clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then proves whether it worked. If the network is still down, it points to Network Stack Reset.</p>
+              <p>Network Refresh is the first thing to try when a connection misbehaves. It clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then checks whether it worked. If the network is still down, it points to Network Stack Reset.</p>
               <p>Checks use Test-Connection and Resolve-DnsName, because ipconfig, nslookup and ping can report success when the connection is still broken. Results are shown as a before/after table.</p>
             </div>
             <div class="overview-columns">
@@ -74,16 +74,16 @@
                   <li>Clears DNS, NetBIOS, ARP and route caches, and renews DHCP without a reboot</li>
                   <li>Before/after table covering gateway, internet, DNS, adapters and failed DHCP</li>
                   <li>Checks that the DHCP and DNS client services are running, and shows the proxy</li>
-                  <li>Optional adapter restart for physical adapters only; VMware and Hyper-V networks keep running</li>
+                  <li>Optional adapter restart for physical adapters only; VMware and Hyper-V adapters are left alone, though a bridged VM drops while the link restarts</li>
                   <li>Rejects unknown options and escapes quotes when elevating</li>
                   <li>Language-independent checks that work on non-English Windows</li>
-                  <li>Exit codes that other scripts can use</li>
+                  <li>Exit codes that other scripts can use when it is started as administrator</li>
                 </ul>
               </div>
               <div class="area">
                 <h2>What This Project Demonstrates</h2>
                 <ul class="area-list">
-                  <li>Diagnostic rigour: proving a fix instead of assuming it</li>
+                  <li>Diagnostic rigour: checking a fix instead of assuming it</li>
                   <li>Input validation, even in a batch script</li>
                   <li>Composable tools that other scripts can call</li>
                   <li>Care for virtual machine networks while troubleshooting the host</li>

@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Windows Cleanup | Alexis Pontious</title>
-  <meta name="description" content="A scan-first Windows cleanup batch script: measures caches, shows a menu, and deletes nothing until you choose.">
+  <meta name="description" content="A scan-first Windows cleanup batch script: measures temp and cache folders, shows a menu, and deletes nothing until you choose.">
   <link rel="icon" type="image/png" href="../../assets/media/icons/logo-64.png">
   <!-- Classic blocking script: starts the short page load sequence before first paint. -->
   <script src="../../assets/js/layers/layer1.js"></script>
@@ -64,7 +64,7 @@
             <p class="project-stack">Batch · PowerShell · Disk Cleanup · Registry · Windows Internals</p>
             <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
             <div class="identity-summary">
-              <p>Windows Cleanup is a batch script that treats cleanup as a two-step job: look first, then act. It measures every cache it can clear and lists applications that have stopped responding, then offers a six-option menu. Nothing is deleted until you pick.</p>
+              <p>Windows Cleanup is a batch script that treats cleanup as a two-step job: look first, then act. It measures the temp and cache folders it clears and lists applications that have stopped responding, then offers a six-option menu. Nothing is deleted until you pick.</p>
               <p>After a run it prints a before/after report of free space and re-scans for files that were locked by running apps, so you can see what was left behind and why.</p>
             </div>
             <div class="overview-columns">
@@ -74,10 +74,10 @@
                   <li>Scan-first: measures caches and lists hung apps before any change</li>
                   <li>Six-option menu; nothing is deleted until you choose</li>
                   <li>Before/after free-space report and a re-scan for locked files</li>
-                  <li>Guardrails: refuses drive roots, system folders and browser profiles</li>
+                  <li>Guardrails: refuses drive roots and system folders, and browser profiles are not on its cleanup list</li>
                   <li>Never closes core OS processes, and restarts Explorer when needed</li>
-                  <li>Its own Disk Cleanup profile, with risky items off by default</li>
-                  <li>Recycle Bin scope: the system drive or all drives</li>
+                  <li>Its own Disk Cleanup tick list, with warnings on the risky items: the Downloads folder and Recycle Bin start off, while Windows.old and the files Reset this PC uses start on</li>
+                  <li>Recycle Bin scope: the system drive or all drives (emptied for good, and not sized in the scan)</li>
                   <li>Old Downloads move to the Recycle Bin after typing DELETE to confirm</li>
                   <li>Self-elevates, and keeps a log that trims itself</li>
                 </ul>
@@ -116,7 +116,7 @@
                 <figcaption>Scan Results</figcaption>
               </figure>
               <figure class="shot-tile">
-                <a class="shot-link" href="#shot-2"><img src="../../assets/media/images/projects/windows-cleanup/disk-cleanup-options.jpg" alt="Disk Cleanup handler list with tick boxes, risky items such as the Downloads folder and Recycle Bin left off by default and warnings on destructive ones" width="1083" height="890" loading="lazy" decoding="async"></a>
+                <a class="shot-link" href="#shot-2"><img src="../../assets/media/images/projects/windows-cleanup/disk-cleanup-options.jpg" alt="Disk Cleanup handler list with tick boxes: the Downloads folder and Recycle Bin are off, everything else is ticked, and four items carry a warning, including Previous Installations and Windows ESD installation files" width="1083" height="890" loading="lazy" decoding="async"></a>
                 <figcaption>Disk Cleanup Options</figcaption>
               </figure>
               <figure class="shot-tile">
@@ -154,7 +154,7 @@
   <div class="lightbox" id="shot-2" role="dialog" aria-label="Screenshot 2 of 4: Disk Cleanup Options">
     <a class="lightbox-backdrop" href="#module-screenshots" aria-label="Close screenshot"></a>
     <figure class="lightbox-figure">
-      <img src="../../assets/media/images/projects/windows-cleanup/disk-cleanup-options.jpg" alt="Disk Cleanup handler list with tick boxes, risky items such as the Downloads folder and Recycle Bin left off by default and warnings on destructive ones" width="1083" height="890" loading="lazy" decoding="async">
+      <img src="../../assets/media/images/projects/windows-cleanup/disk-cleanup-options.jpg" alt="Disk Cleanup handler list with tick boxes: the Downloads folder and Recycle Bin are off, everything else is ticked, and four items carry a warning, including Previous Installations and Windows ESD installation files" width="1083" height="890" loading="lazy" decoding="async">
       <figcaption>Disk Cleanup Options · 2 / 4</figcaption>
     </figure>
     <nav class="lightbox-nav" aria-label="Screenshot navigation">

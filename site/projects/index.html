@@ -81,10 +81,10 @@
                 <p>A one-shot baselining script for a freshly installed Windows 10 or 11 gaming PC. It debloats, applies performance, privacy and security-hardening changes, and leaves the Utility Tools on the Desktop. The current generation of the Debloat &amp; Optimize line, rebuilt from the ground up.</p>
                 <h3 class="project-subhead">Highlights</h3>
                 <ul class="area-list">
-                  <li>46 steps through one harness that reports OK, PARTIAL or ERROR, times each step and prints a run summary</li>
+                  <li>58 steps through one harness that reports OK, PARTIAL or ERROR, times each step and prints a run summary</li>
                   <li>Security hardening: SMBv1 and guest auth, LLMNR/mDNS/NetBIOS-NS, WDigest off, LSA protection, PowerShell v2 removed</li>
-                  <li>Protection lists keep Xbox and Game Pass, codecs, accessibility tools and Edge (WebView2)</li>
-                  <li>Restore point and hosts backups first; verified idempotent across consecutive runs</li>
+                  <li>Removes only the apps it names; Xbox and Game Pass, codecs, accessibility tools and Edge (WebView2) stay</li>
+                  <li>Restore point and hosts file backup first; anything it does not recognise is reported, not removed</li>
                   <li>Self-elevates, and hands itself to Windows PowerShell 5.1 when started from PowerShell 7</li>
                 </ul>
                 <p><a class="read-more" href="wingg/">Read more…</a></p>
@@ -107,10 +107,10 @@
                 <p>An all-in-one PowerShell project built to automate post-install and post-update Windows cleanup, debloating, tuning, and quality-of-life configuration. Built on top of the original <strong>Windows10Debloater</strong> project, this version expands the workflow with additional optimization, networking, privacy, gaming, and general system tweaks.</p>
                 <h3 class="project-subhead">Highlights</h3>
                 <ul class="area-list">
-                  <li>Automates post-install Windows cleanup and debloating</li>
+                  <li>Automates post-install Windows cleanup, privacy settings and tuning</li>
                   <li>Applies registry-based system, explorer, input, and service tweaks</li>
                   <li>Includes networking, gaming, and quality-of-life configuration changes</li>
-                  <li>Uses restore points, DISM, and SFC before major changes</li>
+                  <li>Asks for a restore point and runs DISM and SFC before major changes</li>
                   <li>Tested in a virtualized Windows environment with VMware before host use</li>
                 </ul>
                 <p><a class="read-more" href="windows-debloat-and-optimize/">Read more…</a></p>
@@ -158,12 +158,12 @@
                 <p class="project-file"><code>cleanup_main.bat</code></p>
                 <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
                 <p class="project-stack">Batch · PowerShell · Disk Cleanup · Registry</p>
-                <p>A scan-first cleanup tool. It measures every cache it can clear and lists apps that have stopped responding, then lets you choose from a six-option menu. Nothing is deleted until you pick.</p>
+                <p>A scan-first cleanup tool. It measures the temp and cache folders it clears and lists apps that have stopped responding, then lets you choose from a six-option menu. Nothing is deleted until you pick.</p>
                 <h3 class="project-subhead">Highlights</h3>
                 <ul class="area-list">
                   <li>Scans first and reports sizes before anything is removed</li>
                   <li>Before/after free-space report, plus a re-scan for locked files</li>
-                  <li>Refuses drive roots, system folders and browser profiles</li>
+                  <li>Refuses drive roots and system folders; browser profiles are not on its list</li>
                   <li>Never closes core OS processes, and restarts Explorer when needed</li>
                   <li>Old Downloads go to the Recycle Bin only after typing DELETE</li>
                 </ul>
@@ -185,12 +185,12 @@
                 <p class="project-file"><code>net-reset-reboot.bat</code></p>
                 <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
                 <p class="project-stack">Batch · PowerShell · netsh</p>
-                <p>A full TCP/IP, IPv6, Winsock and proxy reset for when Windows networking is truly broken. It backs up everything first and checks the result after the reboot.</p>
+                <p>A full TCP/IP, IPv6, Winsock and WinHTTP proxy reset for when Windows networking is truly broken. It saves your network settings first, and a verify mode checks the result after the reboot.</p>
                 <h3 class="project-subhead">Highlights</h3>
                 <ul class="area-list">
-                  <li>Resets TCP/IP, IPv6, Winsock and proxy settings in one run</li>
-                  <li>Backs up netsh config, Winsock providers and hand-set DNS first</li>
-                  <li>Tests gateway, internet and DNS before, and verifies after reboot</li>
+                  <li>Resets TCP/IP, IPv6, Winsock and the WinHTTP proxy in one run</li>
+                  <li>Backs up netsh config, Winsock providers and hand-set IPv4 DNS first</li>
+                  <li>Tests gateway, internet and DNS before; a verify mode repeats them after the reboot</li>
                   <li>Dry run and verify modes alongside the full reset</li>
                   <li>Refuses to run over Remote Desktop unless forced</li>
                 </ul>
@@ -212,7 +212,7 @@
                 <p class="project-file"><code>net-reset-lite.bat</code></p>
                 <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
                 <p class="project-stack">Batch · PowerShell · netsh</p>
-                <p>The lighter sibling: clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then proves whether it worked.</p>
+                <p>The lighter sibling: clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then checks whether it worked.</p>
                 <h3 class="project-subhead">Highlights</h3>
                 <ul class="area-list">
                   <li>Clears DNS, NetBIOS, ARP and route caches and renews DHCP</li>
