@@ -43,6 +43,13 @@ export function siteRootFor(pathname, pageId) {
   return own && path.endsWith(own) ? path.slice(0, path.length - own.length) : path;
 }
 
+// A page's full address (pure; tested). It always starts with this site's own origin: the
+// site root comes from the address bar, and a root such as "//other.example/" on its own
+// would name another host.
+export function pageUrl(origin, siteRoot, pageId) {
+  return `${origin}${siteRoot}${PAGES[pageId].path}`;
+}
+
 // The page a path leads to, or null (pure; tested). Only paths in the page map count.
 export function pageForPath(pathname, siteRoot) {
   if (typeof pathname !== 'string' || !pathname.startsWith(siteRoot)) return null;
@@ -86,7 +93,7 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
   if (router || !SOFT_PAGES.includes(page)) return;
   if (typeof window.fetch !== 'function' || typeof window.DOMParser !== 'function' || !window.history || !window.history.pushState) return;
   const siteRoot = siteRootFor(window.location.pathname, page);
-  const urlFor = (id) => `${siteRoot}${PAGES[id].path}`;
+  const urlFor = (id) => pageUrl(window.location.origin, siteRoot, id);
   const cache = new Map(); // page id -> Promise of its HTML text
   let current = page;
   let busy = false;
@@ -227,6 +234,11 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
         onLeave(from);
         log = swap(next);
         current = id;
+        // If the old page was still loading, its sequence (layers/layer1.js) would keep the
+        // new page's modules collapsed while the scroll position is set below, and a page
+        // that short cannot scroll. arrived() starts the new page's own sequence. The lab
+        // arrives hidden and at the top, so it keeps the classes until its slide ends.
+        if (!hold) html.classList.remove('boot-run', 'page-boot');
         const anchor = HASH.test(hash) ? document.getElementById(hash.slice(1)) : null;
         const top = anchor ? Math.max(0, Math.round(window.scrollY + anchor.getBoundingClientRect().top - 16)) : (push ? 0 : scroll);
         window.scrollTo({ top, behavior: 'instant' });

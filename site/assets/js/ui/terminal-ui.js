@@ -325,7 +325,8 @@ export function mountTerminal(primaryRoot) {
         y += TERMINAL_WINDOW.barHeight + BAR_SLOT.gap;
       }
       const slot = { x, y, w: BAR_SLOT.w };
-      window.setTimeout(() => shell.parkBeside(slot), delay);
+      // Only while still on the lab: the visitor may have gone back in the meantime.
+      window.setTimeout(() => { if (page === 'lab') shell.parkBeside(slot); }, delay);
       x += BAR_SLOT.w + BAR_SLOT.gap;
       delay += BAR_SLOT.stagger;
     }
@@ -702,6 +703,9 @@ export function mountTerminal(primaryRoot) {
     loadLayer('workstation')
       .then((module) => {
         layer2 = module;
+        // The visitor left while it loaded: its stage is gone, and starting a guest from
+        // another page would navigate back to the lab (startVm).
+        if (page !== 'lab' || !stage.isConnected) return;
         const primary = shells.get('tty1');
         // The library, dock and window buttons run fixed 'vm ...' lines in tty1, so the shell
         // shows the same lines as typing them (the engine validates them like typed input).
@@ -715,7 +719,7 @@ export function mountTerminal(primaryRoot) {
           // doc's launch default), as the last step of the lab's loading sequence (owner
           // request). tty1 logs it once the page log is in, just before it parks.
           whenReady(() => primary.afterTyping(() => {
-            if (module.runningGuests().length > 0) return;
+            if (page !== 'lab' || module.runningGuests().length > 0) return;
             for (const vm of VMS.filter((entry) => entry.autostart)) {
               primary.print([{ kind: 'ok', text: `[ ok ] autostart: ${vm.id} (${vm.image})` }]);
               startVm(vm.id, primary);
@@ -836,11 +840,35 @@ export function mountTerminal(primaryRoot) {
   }
 
   // Links that leave the page save first, so nothing typed just before is lost.
+  let heldAtLeave = null; // what had the keyboard, for onPageShow
   const onPageHide = () => {
     leaving = true;
+    heldAtLeave = document.activeElement;
     writeNow();
   };
   window.addEventListener('pagehide', onPageHide);
+
+  // Back or Forward can restore this page exactly as it was left (the browser's
+  // back/forward cache) without loading it again. pagehide has taken the background, the
+  // rain and btop down by then, so they start again here as on a page load. A page left by
+  // reboot() is powered off, with its shells disabled: that one loads afresh. (An ordinary
+  // load, not reload(): a refresh would also reset the machine that has started since.)
+  const onPageShow = (event) => {
+    if (!event.persisted) return;
+    if (rebooting) {
+      window.location.replace(`${window.location.origin}${window.location.pathname}`);
+      return;
+    }
+    leaving = false;
+    resumeMatrix({ reducedMotion });
+    resumeBackground({ reducedMotion });
+    const saved = btop ? null : savedBtop();
+    if (saved) openBtop(shells.get(saved.shell), saved);
+    // btop focuses its own shell as it stops and starts: the keyboard goes back to whatever had it.
+    if (heldAtLeave && heldAtLeave !== document.body && heldAtLeave.isConnected) heldAtLeave.focus({ preventScroll: true });
+    else if (document.activeElement) document.activeElement.blur();
+  };
+  window.addEventListener('pageshow', onPageShow);
 
   // ---------- Window chrome for spawned shells ----------
 
@@ -1121,6 +1149,7 @@ export function mountTerminal(primaryRoot) {
       const from = { x: win.x, y: win.y, w: win.w, h: win.h };
       const to = clampWindow({ ...win, x: slot.x, y: slot.y, w: slot.w, h: barHeight() }, window.innerWidth, window.innerHeight);
       glide(from, { x: to.x, y: to.y, w: to.w, h: barHeight() }, () => {
+        if (page !== 'lab') return; // left mid-glide: the window stays open where it was
         Object.assign(shellState.window, { home: from, x: to.x, y: to.y, w: to.w, minimized: true, parked: true });
         applyWindow();
         save();
@@ -1728,6 +1757,7 @@ export function mountTerminal(primaryRoot) {
           if (done || !alive) return;
           done = true;
           root.classList.remove('is-parking');
+          if (page !== 'lab') return; // left while it was parking: it stays open
           shellState.window.minimized = true;
           shellState.window.parked = true;
           applyWindow();
@@ -1737,7 +1767,7 @@ export function mountTerminal(primaryRoot) {
           window.setTimeout(() => root.classList.remove('is-parked'), 400);
         };
         const go = () => {
-          if (!alive || shellState.window.minimized) return;
+          if (!alive || page !== 'lab' || shellState.window.minimized) return;
           if (reducedMotion) {
             finish();
             return;
@@ -1883,9 +1913,16 @@ export function mountTerminal(primaryRoot) {
   // startup.sh's first jobs, as the home page's load sequence starts.
   startupShells();
 
+  let swapped = false; // core/router.js has brought another page in (arrive)
   const ready = () => {
     if (isReady) return;
     isReady = true;
+    // tty1 takes the keyboard on a page load. After an in-place swap the visitor may already
+    // be typing in another shell, tabbing through links or looking at a screenshot, so it
+    // only takes the keyboard when nothing else on the page has it. Read before the shells
+    // and the lab's autostart below, which move the focus themselves.
+    const held = document.activeElement;
+    const free = !swapped || !held || held === document.body || held.id === 'content' || primaryRoot.contains(held);
     // The startup boot's extra room and opening are for that one boot only
     // (startupShells): a later page's load sequence must not open these windows again.
     html.classList.remove('startup-shells');
@@ -1893,7 +1930,7 @@ export function mountTerminal(primaryRoot) {
     for (const shell of shells.values()) shell.ready();
     for (const hook of readyHooks.splice(0)) hook();
     const finePointer = Boolean(window.matchMedia) && window.matchMedia('(pointer: fine)').matches;
-    if (finePointer) shells.get('tty1').focus();
+    if (finePointer && free) shells.get('tty1').focus();
     // The lab gives the VM the screen: once the page has loaded, tty1 parks itself
     // (owner request). It stays one click away on its title bar.
     if (page === 'lab') parkAll();
@@ -1943,6 +1980,7 @@ export function mountTerminal(primaryRoot) {
   function arrive(next, logNode) {
     if (!Object.hasOwn(PAGES, next)) return;
     page = next;
+    swapped = true;
     cwd = PAGES[page].cwd;
     if (state.pwd && state.pwd !== cwd) state.oldpwd = state.pwd;
     state.pwd = cwd;
@@ -1963,6 +2001,9 @@ export function mountTerminal(primaryRoot) {
     showUser();
     save();
     isReady = false;
+    // Whatever the last page still had waiting for its load to end (the lab's autostart)
+    // belongs to that page, not this one.
+    readyHooks.length = 0;
     // The lab builds its hypervisor again (Layer 2), as on a page load.
     if (page === 'lab') hypervisorWork('hypervisord --resume --vms saved', 38, 4.2);
     mountLab();
@@ -1981,6 +2022,7 @@ export function mountTerminal(primaryRoot) {
     destroy() {
       window.clearTimeout(saveTimer);
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
       for (const shell of shells.values()) shell.destroy();
     },
   };

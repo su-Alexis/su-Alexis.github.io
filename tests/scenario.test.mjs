@@ -91,8 +91,10 @@ test('a refused ssh login is denied, names the account, and lands in auth.log', 
   const other = only(runGuest(seat('parrot01'), 'ssh web01'));
   assert.deepEqual(other.evidence, ['e-web01-ssh-invalid-denied-operator-parrot01']);
   const auth = textOf(runGuest(seat('web01', { scenario: [...admin.evidence, ...other.evidence] }), 'cat /var/log/auth.log'));
-  assert.match(auth[auth.length - 2], /sshd\[2101\]: Connection closed by authenticating user admin 198\.51\.100\.10 port 51001 \[preauth\]$/);
-  assert.match(auth[auth.length - 1], /sshd\[2102\]: Invalid user operator from 198\.51\.100\.10 port 51002$/);
+  // The invalid user writes two sshd lines, so the admin line is third from the end.
+  assert.match(auth[auth.length - 3], /sshd\[2101\]: Connection closed by authenticating user admin 198\.51\.100\.10 port 51001 \[preauth\]$/);
+  assert.match(auth[auth.length - 2], /sshd\[2102\]: Invalid user operator from 198\.51\.100\.10 port 51002$/);
+  assert.match(auth[auth.length - 1], /sshd\[2102\]: Connection closed by invalid user operator 198\.51\.100\.10 port 51002 \[preauth\]$/);
   // An unknown name is never kept, and leaves no evidence.
   const unknown = only(runGuest(seat('parrot01'), 'ssh hunter2@web01'));
   assert.equal(unknown.value, null);

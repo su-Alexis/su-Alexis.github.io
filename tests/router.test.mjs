@@ -2,7 +2,7 @@
 // map count, the lab is always a normal load, and modified clicks stay with the browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { siteRootFor, pageForPath, isPlainClick, softNavigate } from '../site/assets/js/core/router.js';
+import { siteRootFor, pageUrl, pageForPath, isPlainClick, softNavigate } from '../site/assets/js/core/router.js';
 import { PAGES } from '../site/assets/js/data/commands.js';
 
 test('the site root comes from this page and its place in the page map', () => {
@@ -11,6 +11,20 @@ test('the site root comes from this page and its place in the page map', () => {
   assert.equal(siteRootFor('/projects/wingg/', 'wingg'), '/');
   assert.equal(siteRootFor('/projects/wingg/index.html', 'wingg'), '/');
   assert.equal(siteRootFor('/sub/site/projects/', 'projects'), '/sub/site/');
+});
+
+test('every page address stays on this site, whatever the address bar says', () => {
+  const origin = 'https://site.example';
+  assert.equal(pageUrl(origin, '/', 'home'), 'https://site.example/');
+  assert.equal(pageUrl(origin, '/sub/site/', 'wingg'), 'https://site.example/sub/site/projects/wingg/');
+  // The home page is also served at addresses such as "//other.example/..%2f/", where the
+  // site root alone would read as another host (December 2026 review, S2).
+  for (const pathname of ['//', '//other.example/', '//other.example/..%2f/', '///other.example/', '/\\other.example/']) {
+    for (const id of Object.keys(PAGES)) {
+      const url = new URL(pageUrl(origin, siteRootFor(pathname, 'home'), id), `${origin}/`);
+      assert.equal(url.origin, origin, `${pathname} to ${id}`);
+    }
+  }
 });
 
 test('only paths in the page map lead to a page', () => {

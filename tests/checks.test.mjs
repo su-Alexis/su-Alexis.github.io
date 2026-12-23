@@ -3,6 +3,9 @@
 // Secret-like fixtures are assembled at runtime so this file never matches the secret scan itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ROOT, listFiles } from '../scripts/lib.mjs';
 import { checkSiteFile, checkHtmlPolicies, checkAddresses, checkSimulatedHosts, checkSecrets, REQUIRED_CSP } from '../scripts/check-security.mjs';
 import { checkPublish, parseInventory, imageMetadata, checkInternalLinks } from '../scripts/check-publish.mjs';
 
@@ -41,6 +44,35 @@ const rules = (findings) => findings.map((f) => f.rule);
 test('a compliant page passes', () => {
   const body = '<a href="https://www.credly.com/" target="_blank" rel="noopener noreferrer">Credly</a>';
   assert.deepEqual(checkSiteFile('index.html', page(body)), []);
+});
+
+test('network calls are caught everywhere but in the router', () => {
+  // October to December 2026 these rules held raw backspace characters where \b was meant,
+  // so they matched nothing and no test noticed.
+  const calls = [
+    "fetch('/x');",
+    "window.fetch('/x');",
+    'const r = new XMLHttpRequest();',
+    "const s = new WebSocket('wss://x.example');",
+    "const e = new EventSource('/x');",
+    "navigator.sendBeacon('/x', data);",
+    'const d = new DOMParser();',
+  ];
+  for (const call of calls) {
+    assert.equal(checkSiteFile('assets/js/ui/theme.js', call).length, 1, call);
+    assert.equal(checkSiteFile('assets/js/core/router.js', call).length, 0, `router: ${call}`);
+  }
+  // Words that only contain a rule's name are fine.
+  for (const fine of ['prefetch(page);', 'const neofetch = 1;', 'myDOMParserish();']) {
+    assert.deepEqual(checkSiteFile('assets/js/ui/theme.js', fine), [], fine);
+  }
+});
+
+test('the check scripts hold no invisible control characters', () => {
+  for (const rel of listFiles(join(ROOT, 'scripts'))) {
+    const hit = readFileSync(join(ROOT, 'scripts', rel), 'utf8').match(/[^\P{Cc}\t\r\n]/u);
+    assert.equal(hit, null, `${rel} holds U+${hit && hit[0].codePointAt(0).toString(16).padStart(4, '0')}`);
+  }
 });
 
 test('missing or misplaced page policies are caught', () => {

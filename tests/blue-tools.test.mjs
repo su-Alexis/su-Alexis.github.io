@@ -55,7 +55,9 @@ test('grep: plain text, fixed flags, quoted patterns, and typed text never kept'
   const quoted = runGuest(blue, `grep -n "Invalid user" ${file}`);
   assert.equal(quoted.echo, `grep -n "Invalid user" ${file}`);
   assert.match(texts(quoted), /^\d+:.*Invalid user operator from 198\.51\.100\.10/);
-  assert.equal(texts(runGuest(blue, `grep -c sshd ${file}`)), '5');
+  // 6: an invalid user writes two sshd lines (Invalid user, then Connection closed).
+  assert.equal(texts(runGuest(blue, `grep -c sshd ${file}`)), '6');
+  assert.match(texts(runGuest(blue, `grep -n "Connection closed by invalid user" ${file}`)), /Connection closed by invalid user operator 198\.51\.100\.10 port 51002 \[preauth\]$/);
   assert.match(texts(runGuest(blue, `grep -i INVALID ${file}`)), /Invalid user/);
   assert.doesNotMatch(texts(runGuest(blue, `grep -v sshd ${file}`)), /sshd/);
   // Regular-expression characters are plain text: no backtracking, no surprises.

@@ -249,7 +249,9 @@ export function nmap(guest, args) {
     if (rows.size) {
       text.push(`PORT       STATE   SERVICE${flags.has('-sV') ? '          VERSION' : ''}`);
       for (const row of [...rows.values()].sort((a, b) => a.port - b.port)) {
-        text.push(`${`${row.port}/tcp`.padEnd(10)} ${row.state.padEnd(7)} ${row.name.padEnd(16)}${flags.has('-sV') ? ` ${row.version}` : ''}`.trimEnd());
+        // -sV names a TLS-wrapped web server as nmap does: ssl/http.
+        const name = flags.has('-sV') && row.name === 'https' ? 'ssl/http' : row.name;
+        text.push(`${`${row.port}/tcp`.padEnd(10)} ${row.state.padEnd(7)} ${name.padEnd(16)}${flags.has('-sV') ? ` ${row.version}` : ''}`.trimEnd());
       }
     }
   }
@@ -278,6 +280,8 @@ function labPage(vm, path) {
   const lines = page.blocks.flatMap((block) => {
     if (block.t === 'h1' || block.t === 'h2' || block.t === 'p' || block.t === 'note') return [`<${block.t === 'note' ? 'p' : block.t}>${block.text}</${block.t === 'note' ? 'p' : block.t}>`];
     if (block.t === 'pre') return [`<pre>${block.text}</pre>`];
+    // A mission's link from the home page (content.homeLink), so curl shows the same clue Firecat does.
+    if (block.t === 'links') return block.items.map((item) => `<a href="${item.to.slice(hostName(vm).length) || '/'}">${item.text}</a>`);
     if (block.t === 'index') return block.items.map((item) => `<a href="${item.to.slice(hostName(vm).length) || '/'}">${item.name}</a>`);
     if (block.t === 'login') return ['<form method="post"><input name="username"><input name="password" type="password"></form>'];
     return [];
@@ -434,7 +438,8 @@ export function ssh(guest, args) {
         out(`debug1: Remote service: ${service.version || 'SSH protocol 2.0'}`),
       ] : []),
       out('Simulated SSH: no credentials are collected; authentication is denied.'),
-      err('Permission denied (publickey,password).'),
+      // Key-only sshd (web01's admin signs in with a key): no password prompt, as here.
+      err('Permission denied (publickey).'),
     ],
     echo,
     failed: true,

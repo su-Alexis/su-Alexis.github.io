@@ -55,11 +55,11 @@ const JS_RULES = [
 // pages) or parse HTML (into an inert document it then checks).
 const NETWORK_ALLOWED = 'assets/js/core/router.js';
 const NETWORK_RULES = [
-  [/fetch\s*\(/g, 'fetch() is only allowed in core/router.js'],
-  [/XMLHttpRequest/g, 'XMLHttpRequest is not allowed'],
-  [/new\s+(?:WebSocket|EventSource)/g, 'WebSocket/EventSource are not allowed'],
-  [/sendBeacon/g, 'sendBeacon is not allowed'],
-  [/DOMParser/g, 'DOMParser is only allowed in core/router.js'],
+  [/\bfetch\s*\(/g, 'fetch() is only allowed in core/router.js'],
+  [/\bXMLHttpRequest\b/g, 'XMLHttpRequest is not allowed'],
+  [/\bnew\s+(?:WebSocket|EventSource)\b/g, 'WebSocket/EventSource are not allowed'],
+  [/\bsendBeacon\b/g, 'sendBeacon is not allowed'],
+  [/\bDOMParser\b/g, 'DOMParser is only allowed in core/router.js'],
 ];
 
 const HTML_RULES = [
