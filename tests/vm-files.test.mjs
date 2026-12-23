@@ -56,6 +56,25 @@ test('mkdir in the shells', () => {
   assert.match(texts(runGuest(w, 'mkdir C:/Winbows/x')), /Access to the path is denied/);
 });
 
+// layer2.js writes the VM's files to the session only when a result says changed, so a
+// chained line has to pass it on (it was dropped: the files were gone after a page change).
+test('a chained line that changes files says so, and one that does not stays quiet', () => {
+  const u = boot('ubuntu-blue');
+  assert.equal(runGuest(u, 'mkdir one && ls').changed, true);
+  assert.equal(runGuest(u, 'ls && mkdir two').changed, true);
+  // A later command failing does not undo the folder already made.
+  assert.equal(runGuest(u, 'mkdir three && mkdir three').changed, true);
+  assert.equal(runGuest(u, 'ls && pwd').changed, undefined);
+  assert.equal(runGuest(u, 'nope && mkdir never').changed, undefined);
+  assert.equal(nodeAt(u, [...u.home, 'never']), null);
+  assert.deepEqual(exportFiles(u).dirs.map((dir) => dir.split('/').pop()), ['one', 'two', 'three']);
+  const w = boot('ws01');
+  assert.equal(runGuest(w, 'mkdir Reports; dir').changed, true);
+  assert.equal(runGuest(w, 'dir; mkdir Tools').changed, true);
+  assert.equal(runGuest(w, 'dir; hostname').changed, undefined);
+  assert.equal(exportFiles(w).dirs.length, 2);
+});
+
 test('the session record round-trips, and a tampered one is checked again', () => {
   const u = boot('ubuntu-blue');
   makeDir(u, u.home, 'work');
