@@ -29,6 +29,9 @@
 //   4. Gaps: capacitor banks by the big chips, smaller chips dropped into free space and
 //      wired up the same way, then a few more mounting holes, then copper pours with
 //      stitching vias over whatever is left.
+//   5. Print: part numbers, chip corners, connector names and the board's own name, each
+//      only where it is clear of everything else (printBoard; owner request, December 24,
+//      2026, after a second review, of 34 boards).
 // Traces never cross or touch: every grid point and every diagonal crossing is claimed
 // once. A pin that still ends up with no wire loses its pad, so none is left bare.
 // tests/bg-circuit.test.mjs checks these rules on random boards.
@@ -39,8 +42,8 @@
 // effect (makeTraffic, below); each part also works through its stubs, resistors and
 // escaping buses on a slow cycle (makeAmbient), so every wire lights up now and then.
 //
-// Decorative only, on a transparent canvas; the part labels are fixed strings drawn with
-// fillText.
+// Decorative only, on a transparent canvas; the part labels are fixed strings and numbers
+// drawn with fillText.
 
 import { el } from '../utils/dom.js';
 import { startCanvas } from './canvas-bg.js';
@@ -102,7 +105,8 @@ const TAIL_GAP = 4; // px between tail dots
 //                           mulberry, mauve, ocean blue, bronze and pine green)
 //   amber, faint            its stitching vias, like gold-plated vias on a real board
 // and the mounting holes, plated gold copper like the real thing (owner request, October
-// 16, 2026; they were purple).
+// 16, 2026; they were purple). `print` is the lettering on the board, white on most real
+// ones: the paths' own teal, faint, until the owner picks its colour. Change it here only.
 const INK = Object.freeze({
   board: '22, 56, 63',
   path: '50, 119, 131',
@@ -110,7 +114,9 @@ const INK = Object.freeze({
   ring: '136, 112, 181',
   pour: '60, 66, 78',
   gold: '232, 180, 91',
+  print: '50, 119, 131',
 });
+const PRINT_STRENGTH = 0.85;
 // Pulse colours, stored by index: 0 rides teal paths, 1 violet ones, 2 power and control
 // lines (toneColour).
 const COLORS = ['103, 220, 232', '185, 154, 255', '232, 180, 91'];
@@ -132,6 +138,30 @@ const CLOCKED = new Set(['PCH', 'SoC', 'NIC', 'FPGA', 'DSP', 'GPU', 'MCU', 'PHY'
 const CRYSTALS = [2, 4]; // clock sources on a board, the PCH's first
 const LED_GROUPS = [1, 3]; // rows of status lights on a board
 const TEST_POINTS = 0.1; // share of short stubs that end on a test pad, not a via
+// Copper widths, px (owner request, December 24, 2026). On real boards the copper that
+// carries the current is 3 to 10 times as wide as a signal line; ours was all one width.
+const SIGNAL = 1.2;
+const COPPER = Object.freeze({
+  battery: 2, // the coin cell's line
+  decoupling: 2.6, // to and from the capacitors
+  supply: 4.5, // the power connector's lines, and each phase's way down to the power plane
+  phase: 8, // transistor to coil to capacitor, where the most current runs
+});
+// The print (printBoard), px. Real lettering is about 1 mm tall, which would be 5 here.
+const PRINT_SIZE = 7;
+const PRINT_GAP = 4.5; // kept clear between it and any grid point in use
+// What is printed beside a pin header, by how many pins it has.
+const HEADER_NAMES = Object.freeze([
+  [5, ['UART', 'I2C', 'FAN1', 'FAN2']],
+  [8, ['SPI', 'SWD', 'COM1', 'AUDIO']],
+  [Infinity, ['JTAG', 'GPIO', 'FPANEL', 'DEBUG', 'LPT']],
+]);
+const PROBE_NAMES = ['CLK', 'SDA', 'SCL', 'TX', 'RX', 'IRQ', 'CS', 'MISO', 'MOSI', 'EN']; // test points: signals, as they end live lines
+const COIL_VALUES = ['R22', 'R33', 'R47', '1R0']; // printed on the power corner's coils (0.22 uH and so on)
+const CAN_VALUES = ['330', '470', '560', '820']; // and on its can capacitors, uF
+// The board's own name plate, once a board. All invented. 4226 is a date code, week 42 of
+// 2026; the serial number is new on every boot. The wording waits for the owner's word.
+const PLATE = Object.freeze({ name: 'WAFF-MB1', revision: 'REV 4.2', date: '4226', cols: 13, rows: 5 });
 
 // What sits on a grid point.
 const FREE = 0;
@@ -875,6 +905,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     else if (part.kind === 'soic') part.label = part.x1 - part.x0 <= 3 && part.y1 - part.y0 <= 3 ? `Q${(chipNumber += 1)}` : `U${(chipNumber += 1)}`;
     else if (part.kind === 'power') part.label = part.type === 'plug' ? 'PWR' : `${{ fet: 'Q', coil: 'L', can: 'C' }[part.type]}${(chipNumber += 1)}`;
     else if (part.kind === 'header') part.label = `J${(headerNumber += 1)}`;
+    // Numbered in the order they went in, for now: numberParts puts that right at the end.
+    part.numbered = !name && /^(U|Q|L|C|J)\d+$/.test(part.label);
     parts.push(part);
     claimPart(grid, part);
   }
@@ -1097,6 +1129,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
           const box = [Math.min(can.x0, can.x0 + far[0]), Math.min(can.y0, can.y0 + far[1]), Math.max(can.x1, can.x1 + far[0]), Math.max(can.y1, can.y1 + far[1])];
           if (!spotIsFree(grid, ...box, 0) || pair.some((pin) => !opens(pin, out) || grid.get(...add(pin, scale(out, gap))) !== FREE)) continue;
           can.label = `Y${(crystalNumber += 1)}`;
+          can.numbered = true;
           part.clock = can;
           parts.push(can);
           claimPart(grid, can);
@@ -1167,6 +1200,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       const cells = 5;
       const controller = plane + 3 + phases;
       const rowOf = (i) => i * pitch;
+      const values = { coil: COIL_VALUES[randInt(0, COIL_VALUES.length - 1)], can: CAN_VALUES[randInt(0, CAN_VALUES.length - 1)] };
       const middle = Math.round(((phases - 1) * pitch) / 2);
       // The box round it all, then the origin that puts that box in its corner.
       const [v0, v1] = [-size / 2 - 3, (phases - 1) * pitch + size / 2 + 1];
@@ -1214,6 +1248,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
         };
         // The transistor's gate, on the side its controller line comes by.
         if (chip) row.fet.sides.push({ out: scale(lane, -1), pins: [at(fet + 2, v - 3)] });
+        // What they are is printed on them, the same in every row.
+        row.coil.value = values.coil;
+        row.can.value = values.can;
         for (const part of [row.fet, row.coil, row.can]) addPart(part);
         return row;
       });
@@ -1356,6 +1393,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
           sides: [{ out: back, pins: near }, { out: into, pins: far }], label: '',
         };
         addPart(guard, `${spec.behind}${(portParts[spec.behind] = (portParts[spec.behind] || 0) + 1)}`);
+        guard.numbered = true;
         const [cx, cy] = at(u2, v0 + v2);
         const chip = makeChip(cx, cy, size, size, true);
         chip.port = port;
@@ -1480,6 +1518,47 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       const spot = spots.map(place).find(([x, y]) => spotIsFree(grid, x - 2, y - 2, x + 2, y + 2, 1));
       if (spot) drill(...spot);
     }
+  }
+
+  // Cells kept clear of parts and wires for something drawn on the board that is not a
+  // part: they read as kept until the copper goes in, which may then run under it.
+  const reserved = [];
+  function reserve(x0, y0, x1, y1) {
+    const box = { x0, y0, x1, y1 };
+    reserved.push(box);
+    for (let x = x0; x <= x1; x += 1) for (let y = y0; y <= y1; y += 1) grid.set(x, y, KEEP);
+    return box;
+  }
+  const isReserved = (x, y, pad = 0) => reserved.some((box) => x >= box.x0 - pad && x <= box.x1 + pad && y >= box.y0 - pad && y <= box.y1 + pad);
+
+  // Fiducials (owner request, December 24, 2026): the bare copper dots a placing machine
+  // lines the board up by, three of them in an L. MKb<3 has the fourth corner.
+  const fiducials = [];
+  function alignmentMarks() {
+    const spots = [];
+    for (let i = 2; i <= 16; i += 1) for (let j = 2; j <= 16; j += 1) spots.push([i, j]);
+    spots.sort((a, b) => a[0] + a[1] - b[0] - b[1]);
+    for (const [right, bottom] of [[0, 0], [1, 0], [0, 1]]) {
+      const place = ([i, j]) => [right ? seenCols - i : i, bottom ? seenRows - j : j];
+      const spot = spots.map(place).find(([x, y]) => spotIsFree(grid, x - 1, y - 1, x + 1, y + 1, 0));
+      if (!spot) continue;
+      fiducials.push(spot);
+      reserve(spot[0] - 1, spot[1] - 1, spot[0] + 1, spot[1] + 1);
+    }
+  }
+
+  // Room for the board's name plate (PLATE): in view and toward an edge, clear of the
+  // middle, where the page's own text sits.
+  function namePlate() {
+    const [w, h] = [PLATE.cols, PLATE.rows];
+    for (let tries = 0; tries < 80; tries += 1) {
+      const reach = tries < 40 ? 0.2 : 0.45; // how far in from the side it may go
+      const side = randInt(3, Math.max(3, Math.round(seenCols * reach) - w));
+      const x0 = random() < 0.5 ? side : seenCols - side - w;
+      const y0 = randInt(3, seenRows - h - 3);
+      if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 1)) return reserve(x0, y0, x0 + w, y0 + h);
+    }
+    return null;
   }
 
   // Would a line planned this way leave the window by the side it set out for (MKb<3's
@@ -1662,6 +1741,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     portRow(phone ? 1 : 3);
   }
   if (!phone) cornerHoles();
+  if (!phone) alignmentMarks();
+  const plate = phone ? null : namePlate();
   // A repeated block: identical small chips in a grid (the rows of identical modules on
   // a real board), somewhere still free.
   for (let tries = 0; tries < 30; tries += 1) {
@@ -1838,7 +1919,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   for (let attempt = 0; attempt < 200 && holes.length < Math.max(2, Math.round(area / 5000)); attempt += 1) {
     const x = randInt(4, cols - 4);
     const y = randInt(4, rows - 4);
-    if (spotIsFree(grid, x - 2, y - 2, x + 2, y + 2, 1)) drill(x, y);
+    if (!isReserved(x, y, 3) && spotIsFree(grid, x - 2, y - 2, x + 2, y + 2, 1)) drill(x, y);
   }
   // Copper pour: every free point at least a cell clear of everything else, as one
   // sheet around the parts and traces; specks too small to read as copper stay bare.
@@ -1893,9 +1974,17 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     }
   }
   for (const [x, y] of pours) {
-    if (x % 4 || y % 4) continue;
+    if (x % 4 || y % 4 || isReserved(x, y)) continue;
     if ([[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dy]) => grid.get(x + dx, y + dy) === POUR)) stitches.push([x, y]);
   }
+  // A row of vias just inside the top and left edges (owner request, December 24, 2026), as
+  // fast boards have all the way round to keep their noise in. It breaks off wherever a
+  // connector or a line crosses the edge. The window's other two edges move as it is
+  // resized, so they have none.
+  const edgeVias = [];
+  const fence = (x, y) => { if (poured(x, y) && !isReserved(x, y, 1)) edgeVias.push([x, y]); };
+  for (let x = 1; x <= cols; x += 1) fence(x, 1);
+  for (let y = 2; y <= rows; y += 1) fence(1, y);
 
   // No bare pads: a pin with no wire loses its pad; a part left with no pins is dropped.
   for (const part of parts) {
@@ -1920,7 +2009,193 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     if (trace.signal !== 'data') trace.tone = 'gold';
   }
   heroColours(kept.find((part) => part.hero), traces);
-  return { chips: kept, traces, pours, chamfers, stitches, holes };
+  for (const trace of traces) trace.width = widthOf(trace);
+  numberParts(kept);
+  const print = printBoard(grid, { chips: kept, traces, holes, vias: [...stitches, ...edgeVias], reserved, plate });
+  return { chips: kept, traces, pours, chamfers, stitches, edgeVias, holes, fiducials, print };
+}
+
+// How wide a trace's copper is, px. Only power runs wide: gold control lines are signals,
+// and MKb<3's own gold lines keep the look they have always had.
+function widthOf(trace) {
+  if (trace.signal !== 'power' || trace.heroSide) return SIGNAL;
+  const { chip, end } = trace;
+  if (chip.type === 'plug' || (chip.type === 'can' && !end)) return COPPER.supply;
+  if (chip.type === 'cell') return COPPER.battery;
+  return chip.kind === 'power' ? COPPER.phase : COPPER.decoupling;
+}
+
+// ---------- The print ----------
+
+// Part numbers, as every real board has them: a letter for what the part is, and a number
+// counted left to right in bands down the board, so neighbours have close numbers. Chips
+// named by number (U12) take theirs from here too.
+const LETTERS = Object.freeze({ res: 'R', cap: 'C', led: 'D', crystal: 'Y', button: 'SW', plug: 'J', fet: 'Q', coil: 'L', can: 'C', cell: 'BT', guard: 'D', magnetics: 'T' });
+const BAND = 12; // cells
+function numberParts(parts) {
+  const letterOf = (part) => LETTERS[part.type] || (part.kind === 'header' || part.kind === 'port' ? 'J' : part.numbered && part.label[0] === 'Q' ? 'Q' : 'U');
+  const band = (part) => Math.floor(centre(part)[1] / BAND);
+  const counts = {};
+  const inOrder = [...parts].sort((a, b) => band(a) - band(b) || centre(a)[0] - centre(b)[0] || centre(a)[1] - centre(b)[1]);
+  for (const part of inOrder) {
+    const letter = letterOf(part);
+    counts[letter] = (counts[letter] || 0) + 1;
+    part.ref = `${letter}${counts[letter]}`;
+    if (part.numbered) part.label = part.ref;
+  }
+}
+
+// Everything printed on the board, in pixels (owner request, December 24, 2026: real
+// boards label nearly everything, ours only named its chips):
+//   texts   { text, x, y, size, turned }: its middle, and whether it reads upward
+//   lines   chips' corners and sides, each a run of points
+//   arrows  the mark by a chip's first pin, three corners each
+//   plate   the board's name plate: its box, serial number and bar code
+// A text goes in the first of its places that is clear of every wire, pad, part, via and
+// other text, or it is left out, as on a crowded real board. MKb<3 has no print: its look
+// is settled. tests/bg-circuit.test.mjs checks all of it.
+function printBoard(grid, { chips, traces, holes, vias, reserved, plate }) {
+  const texts = [];
+  const lines = [];
+  const arrows = [];
+  const taken = new Set([...vias, ...holes.flatMap(([hx, hy]) => Array.from({ length: 25 }, (_, i) => [hx - 2 + (i % 5), hy - 2 + Math.floor(i / 5)]))].map((point) => `${point}`));
+  for (const box of reserved) for (let x = box.x0; x <= box.x1; x += 1) for (let y = box.y0; y <= box.y1; y += 1) taken.add(`${[x, y]}`);
+  const used = (x, y) => !grid.onBoard(x, y) || grid.get(x, y) === PART || grid.get(x, y) === WIRE || taken.has(`${[x, y]}`);
+  const boxes = [];
+
+  // Is a box round (x, y), `w` by `h`, clear? Every grid point near it has to be unused, and
+  // no diagonal may cut through it between two points further off.
+  function clear(x, y, w, h) {
+    for (let gx = Math.ceil((x - w / 2 - PRINT_GAP) / CELL); gx * CELL <= x + w / 2 + PRINT_GAP; gx += 1) {
+      for (let gy = Math.ceil((y - h / 2 - PRINT_GAP) / CELL); gy * CELL <= y + h / 2 + PRINT_GAP; gy += 1) if (used(gx, gy)) return false;
+    }
+    for (let gx = Math.floor((x - w / 2 - 1) / CELL); gx * CELL < x + w / 2 + 1; gx += 1) {
+      for (let gy = Math.floor((y - h / 2 - 1) / CELL); gy * CELL < y + h / 2 + 1; gy += 1) if (grid.crossed(gx, gy, gx + 1, gy + 1)) return false;
+    }
+    return boxes.every((box) => Math.abs(box.x - x) * 2 >= box.w + w + 3 || Math.abs(box.y - y) * 2 >= box.h + h + 3);
+  }
+  const widthOfText = (text, size = PRINT_SIZE) => text.length * size * 0.62;
+  // Prints `text` at the first clear one of `places`, each [x, y, turned].
+  function write(text, places, size = PRINT_SIZE) {
+    const long = widthOfText(text, size);
+    for (const [x, y, turned = false] of places) {
+      const [w, h] = turned ? [size, long] : [long, size];
+      if (!clear(x, y, w, h)) continue;
+      boxes.push({ x, y, w, h });
+      texts.push({ text, x, y, size, turned });
+      return true;
+    }
+    return false;
+  }
+
+  // What is drawn round the parts first, so that no text lands on it: chips' and coils'
+  // corners, the mark by the first pin, and the pin headers' outlines (drawPart).
+  const wire = (x, y) => grid.get(x, y) === WIRE;
+  const mark = (list, points) => {
+    list.push(points);
+    const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
+    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    boxes.push({ x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top });
+  };
+  const edges = (part) => [part.x0, part.y0, part.x1, part.y1].map((v) => v * CELL);
+  const isLevel = (part) => part.kind === 'soic' && part.sides[0].out[1] !== 0; // pins above and below
+  const drawn = chips.filter((part) => part.kind === 'qfp' || part.kind === 'soic' || part.type === 'coil');
+  for (const part of chips.filter((other) => other.kind === 'header')) {
+    const [x, y, w, h] = outline(part);
+    boxes.push({ x: x + w / 2, y: y + h / 2, w: w + 4, h: h + 4 });
+  }
+  for (const part of drawn) {
+    const [x0, y0, x1, y1] = edges(part);
+    const off = 4; // from the body
+    const arm = 4; // of a corner, along the body; the first pin's pad starts at 8
+    [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([right, bottom]) => {
+      const [cx, cy] = [right ? part.x1 : part.x0, bottom ? part.y1 : part.y0];
+      const [sx, sy] = [right ? 1 : -1, bottom ? 1 : -1];
+      if (wire(cx + sx, cy) && wire(cx, cy + sy)) return; // a line may cut across the corner
+      const [px, py] = [cx * CELL + sx * off, cy * CELL + sy * off];
+      if (!right && !bottom && part.type !== 'coil') mark(arrows, [[px - 3, py - 3], [px + 3, py - 3], [px - 3, py + 3]]);
+      else if (part.kind !== 'soic') mark(lines, [[px, py - sy * (off + arm)], [px, py], [px - sx * (off + arm), py]]);
+    });
+    // The small outline ones have a line along each end instead.
+    if (part.kind !== 'soic') continue;
+    if (isLevel(part)) for (const x of [x0 - off, x1 + off]) mark(lines, [[x, y0 + 2], [x, y1 - 2]]);
+    else for (const y of [y0 - off, y1 + off]) mark(lines, [[x0 + 2, y], [x1 - 2, y]]);
+  }
+
+  // The number beside each chip that goes by a name, and each coil (its value is on it).
+  for (const part of drawn) {
+    const coil = part.type === 'coil';
+    if (part.numbered && !coil) continue; // its number is on it already
+    const [x0, y0, x1, y1] = edges(part);
+    const long = widthOfText(part.ref);
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const beside = [];
+    if (part.kind !== 'qfp') {
+      if (isLevel(part)) beside.push([x1 + CELL, my, true], [x0 - CELL, my, true]);
+      else beside.push([mx, y0 - CELL], [mx, y1 + CELL]);
+    }
+    if (coil) beside.push([x1 + CELL, my, true], [x0 - CELL, my, true]);
+    for (const y of [y0 - 1, y1 + 1]) beside.push([x0 - 10 - long / 2, y], [x1 + 10 + long / 2, y]);
+    for (const x of [x0 - 1, x1 + 1]) beside.push([x, y0 - 10 - long / 2, true], [x, y1 + 10 + long / 2, true]);
+    write(part.ref, beside);
+  }
+
+  // Pin headers: a number by the pin at each end, then the part number and what it is for.
+  const names = HEADER_NAMES.map(([most, list]) => [most, shuffle([...list])]);
+  for (const part of chips.filter((other) => other.kind === 'header')) {
+    const upright = part.y1 > part.y0;
+    const count = (upright ? part.y1 - part.y0 : part.x1 - part.x0) / 2 + 1;
+    const [x0, y0, x1, y1] = edges(part);
+    const pins = new Set(allPins(part).map(String));
+    if (pins.has(`${[part.x0, part.y0]}`)) write('1', [upright ? [x0, y0 - 14] : [x0 - 13, y0]]);
+    if (pins.has(`${[part.x1, part.y1]}`)) write(`${count}`, [upright ? [x1, y1 + 14] : [x1 + 13 + (count > 9 ? 2 : 0), y1]]);
+    const name = names.find(([most]) => count <= most)[1].pop();
+    for (const text of name ? [`${part.ref} ${name}`, part.ref] : [part.ref]) {
+      const half = widthOfText(text) / 2;
+      const places = upright
+        ? [[x0, y0 - 25], [x1, y1 + 25], [x0, y0 - 21 - half, true], [x1, y1 + 21 + half, true], ...[2, 3].flatMap((k) => [[x0 + k * CELL, (y0 + y1) / 2, true], [x0 - k * CELL, (y0 + y1) / 2, true]])]
+        : [[x0 - 19 - half, y0], [x1 + 23 + half, y1], ...[2, 3].flatMap((k) => [[(x0 + x1) / 2, y0 - k * CELL], [(x0 + x1) / 2, y0 + k * CELL]])];
+      if (write(text, places)) break;
+    }
+  }
+
+  // The rest, number and all, beside the part: along it, on whichever side is clear.
+  for (const part of chips) {
+    if (part.kind !== 'passive' && part.kind !== 'power' && part.kind !== 'port') continue;
+    if (part.type === 'coil' || (part.numbered && part.type !== 'can')) continue; // done above, or on the part
+    const [x0, y0, x1, y1] = edges(part);
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const half = widthOfText(part.ref) / 2;
+    if (hasBody(part) || part.type === 'plug') {
+      // Clear of what stands out from its body: a port's tabs, the power plug's housing.
+      const out = part.kind === 'port' || part.type === 'plug' ? 9 : 0;
+      const around = (long) => [[mx, y0 - CELL - out], [mx, y1 + CELL + out], [x1 + 8 + out + long, my], [x0 - 8 - out - long, my], [x1 + CELL + out, y0 + long, true], [x0 - CELL - out, y0 + long, true], [x1 + 8 + out + long, y0 + 4], [x1 + 8 + out + long, y1 - 4]];
+      if (part.type !== 'plug' || !write(`${part.ref} ${part.label}`, around(widthOfText(`${part.ref} ${part.label}`) / 2))) write(part.ref, around(half));
+      continue;
+    }
+    const upright = part.x0 === part.x1;
+    const places = [];
+    for (const shift of [0, 6, -6]) for (const k of [1, -1]) places.push(upright ? [mx + k * CELL, my + shift, true] : [mx + shift, my + k * CELL]);
+    if (upright) for (const k of [1, -1]) places.push([mx + k * (7 + half), my]);
+    write(part.ref, places);
+  }
+
+  // Test points say which signal they are for.
+  const probes = shuffle([...PROBE_NAMES]);
+  for (const trace of traces.filter((other) => other.test)) {
+    const [x, y] = trace.points[trace.points.length - 1].map((v) => v * CELL);
+    const text = probes[0];
+    if (!text) break;
+    const half = widthOfText(text) / 2;
+    if (write(text, [[x + 7 + half, y], [x - 7 - half, y], [x, y - CELL], [x, y + CELL]])) probes.shift();
+  }
+
+  // Its serial number and the bars of its sticker, new on every board.
+  const digits = (n) => Array.from({ length: n }, () => '0123456789ABCDEF'[randInt(0, 15)]).join('');
+  return {
+    texts, lines, arrows,
+    plate: plate && { ...plate, serial: `S/N ${digits(4)}-${digits(4)}`, bars: Array.from({ length: 40 }, () => randInt(1, 3)) },
+  };
 }
 
 // MKb<3's wires (owner requests, October 15, 2026), by the side of the chip they leave
@@ -2310,11 +2585,7 @@ function drawPower(b, part, [x, y, w, h]) {
         b.fillRect(px * CELL - 2, py * CELL - 2, 4, 4);
       }
     }
-    b.fillStyle = `rgba(${INK.path}, 0.75)`;
-    // Its name goes beside it, clear of the ground pins.
-    if (ox) b.fillText(part.label, cx, by - 7);
-    else b.fillText(part.label, bx + bw + 14, cy);
-    return;
+    return; // (its name is part of the print)
   }
   // The pads its row runs through, wide ones for the current, and a transistor's gate.
   b.fillStyle = `rgba(${INK.path}, 0.8)`;
@@ -2344,7 +2615,7 @@ function drawPower(b, part, [x, y, w, h]) {
     b.closePath();
     b.fill();
     b.fillStyle = `rgba(${INK.path}, 0.95)`;
-    b.fillText(part.label, cx - ox * 4, cy - oy * 5);
+    b.fillText(part.value, cx - ox * 4, cy - oy * 5);
     return;
   }
   b.fillStyle = `rgba(${INK.board}, 0.7)`;
@@ -2364,7 +2635,60 @@ function drawPower(b, part, [x, y, w, h]) {
   }
   b.fillStyle = `rgba(${INK.path}, 0.85)`;
   const [sx, sy] = part.type === 'fet' ? scale(part.sides[0].out, -3.5) : [0, 0];
-  b.fillText(part.label, cx + sx, cy + sy);
+  b.fillText(part.value || part.label, cx + sx, cy + sy);
+}
+
+// The print (printBoard): over the copper and under the parts, as on a real board.
+function drawPrint(b, { texts, lines, arrows, plate }) {
+  const ink = `rgba(${INK.print}, ${PRINT_STRENGTH})`;
+  b.save();
+  b.fillStyle = ink;
+  b.strokeStyle = ink;
+  b.lineWidth = 1;
+  b.beginPath();
+  for (const line of lines) line.forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
+  b.stroke();
+  b.beginPath();
+  for (const arrow of arrows) {
+    arrow.forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
+    b.closePath();
+  }
+  b.fill();
+  for (const { text, x, y, size, turned } of texts) {
+    b.font = `${size}px ui-monospace, Consolas, monospace`;
+    if (!turned) {
+      b.fillText(text, x, y);
+      continue;
+    }
+    b.save();
+    b.translate(x, y);
+    b.rotate(-Math.PI / 2);
+    b.fillText(text, 0, 0);
+    b.restore();
+  }
+  if (plate) drawPlate(b, plate);
+  b.restore();
+}
+
+// The board's name plate: its name, revision and date code, and the sticker with its serial
+// number in bars.
+function drawPlate(b, plate) {
+  const x = plate.x0 * CELL + 4;
+  const y = plate.y0 * CELL;
+  b.textAlign = 'left';
+  b.font = 'bold 13px ui-monospace, Consolas, monospace';
+  b.fillText(PLATE.name, x, y + 8);
+  b.font = '8px ui-monospace, Consolas, monospace';
+  b.fillText(`${PLATE.revision}  ${PLATE.date}`, x, y + 21);
+  b.strokeRect(x + 0.5, y + 29.5, PLATE.cols * CELL - 9, 20);
+  b.font = '7px ui-monospace, Consolas, monospace';
+  b.fillText(plate.serial, x + 5, y + 44);
+  // Bars and gaps by turns, right across the sticker.
+  let at = x + 5;
+  plate.bars.forEach((bar, i) => {
+    if (i % 2 === 0 && at + bar <= x + PLATE.cols * CELL - 13) b.fillRect(at, y + 32, bar, 7);
+    at += bar + 0.5;
+  });
 }
 
 function drawPart(b, part) {
@@ -2381,9 +2705,7 @@ function drawPart(b, part) {
     b.strokeStyle = `rgba(${INK.path}, 0.45)`;
     b.lineWidth = 1;
     b.strokeRect(x - 2, y - 2, w + 4, h + 4);
-    b.fillStyle = `rgba(${INK.path}, 0.75)`;
-    b.fillText(part.label, x + w / 2, y - 9);
-    b.lineWidth = 1.6;
+    b.lineWidth = 1.6; // (its name is part of the print)
     b.strokeStyle = `rgba(${INK.ring}, 0.6)`;
     allPins(part).forEach(([px, py], i) => {
       b.beginPath();
@@ -3215,6 +3537,9 @@ export function startCircuit({ still = false, resume = false } = {}) {
       let stitches = [];
       let chamfers = [];
       let holes = [];
+      let edgeVias = [];
+      let fiducials = [];
+      let print = null; // the lettering (printBoard)
       let flashes = [];
       let lights = makeLights([]); // the chips' processing dots
       let leds = makeLeds([]); // the status lights
@@ -3245,7 +3570,8 @@ export function startCircuit({ still = false, resume = false } = {}) {
         // the new page's live board sits over the old page's picture of it and covers it
         // the moment it is drawn, with nothing to blend (layer1.css, "Desktop transitions").
         const page = getComputedStyle(document.body).backgroundColor;
-        b.fillStyle = page && !/rgba\(.*,\s*0\)$/.test(page) && page !== 'transparent' ? page : '#0a0c0e';
+        const backdrop = page && !/rgba\(.*,\s*0\)$/.test(page) && page !== 'transparent' ? page : '#0a0c0e';
+        b.fillStyle = backdrop;
         b.fillRect(0, 0, boardW, boardH);
         // Copper pour: one faint sheet (each pour point fills its cell, so neighbours join
         // up), filled once so overlaps never double up, with its stitching vias.
@@ -3259,10 +3585,21 @@ export function startCircuit({ still = false, resume = false } = {}) {
         b.fill();
         b.strokeStyle = `rgba(${INK.gold}, 0.42)`;
         b.lineWidth = 1;
-        for (const [x, y] of stitches) {
+        for (const [x, y] of [...stitches, ...edgeVias]) {
           b.beginPath();
           b.arc(x * CELL, y * CELL, 1.7, 0, Math.PI * 2);
           b.stroke();
+        }
+        // Fiducials: a bare dot of the same gold copper in a ring of bare board.
+        for (const [x, y] of fiducials) {
+          b.fillStyle = backdrop;
+          b.beginPath();
+          b.arc(x * CELL, y * CELL, 7, 0, Math.PI * 2);
+          b.fill();
+          b.fillStyle = `rgba(${INK.gold}, 0.7)`;
+          b.beginPath();
+          b.arc(x * CELL, y * CELL, 3, 0, Math.PI * 2);
+          b.fill();
         }
         // Mounting holes: plated gold copper rings and their via ring.
         for (const [hx, hy] of holes) {
@@ -3283,13 +3620,20 @@ export function startCircuit({ still = false, resume = false } = {}) {
           }
         }
         // Traces, teal then violet, and the vias where they end (purple rings on violet).
-        b.lineWidth = 1.2;
-        // Gold copper on the power and control lines, where gold data runs.
-        for (const [tone, ink] of [['teal', `rgba(${INK.path}, 0.55)`], ['violet', `rgba(${INK.violet}, 0.95)`], ['gold', `rgba(${INK.gold}, 0.42)`]]) {
+        // Gold copper on the power and control lines, where gold data runs. Power runs wide
+        // (widthOf), and fainter the wider it is, so its pulses still stand out on it.
+        const inks = [
+          ['teal', SIGNAL, `rgba(${INK.path}, 0.55)`],
+          ['violet', SIGNAL, `rgba(${INK.violet}, 0.95)`],
+          ['gold', SIGNAL, `rgba(${INK.gold}, 0.42)`],
+          ...Object.values(COPPER).map((wide) => ['gold', wide, `rgba(${INK.gold}, ${wide > 3 ? 0.26 : 0.36})`]),
+        ];
+        for (const [tone, wide, ink] of inks) {
           b.strokeStyle = ink;
+          b.lineWidth = wide;
           b.beginPath();
           for (const trace of traces) {
-            if (trace.tone !== tone) continue;
+            if (trace.tone !== tone || trace.width !== wide) continue;
             trace.points.forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
           }
           b.stroke();
@@ -3300,7 +3644,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           const [x, y] = trace.points[trace.points.length - 1];
           b.strokeStyle = trace.tone === 'violet' ? `rgba(${INK.ring}, 0.7)` : trace.tone === 'gold' ? `rgba(${INK.gold}, 0.65)` : `rgba(${INK.path}, 0.8)`;
           b.beginPath();
-          b.arc(x, y, trace.test ? 4 : 2.4, 0, Math.PI * 2);
+          b.arc(x, y, trace.test ? 4 : Math.max(2.4, trace.width * 0.62), 0, Math.PI * 2);
           b.stroke();
           if (!trace.test) continue;
           // A test point: a round pad filled with bare metal, bigger than a via.
@@ -3313,6 +3657,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         b.font = '9px ui-monospace, Consolas, monospace';
         b.textAlign = 'center';
         b.textBaseline = 'middle';
+        drawPrint(b, print);
         for (const part of chips) drawPart(b, part);
       }
 
@@ -3331,6 +3676,9 @@ export function startCircuit({ still = false, resume = false } = {}) {
         stitches = plan.stitches;
         chamfers = plan.chamfers;
         holes = plan.holes;
+        edgeVias = plan.edgeVias;
+        fiducials = plan.fiducials;
+        print = plan.print;
         traces = plan.traces.map(toPixels);
         // Each trace's bundle, in pixels.
         const byPlan = new Map(plan.traces.map((trace, i) => [trace, traces[i]]));
@@ -3368,14 +3716,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
       function savePulses() {
         if (!context.canvas.isConnected || !traces.length) return;
         writeJson(sessionStore(), SESSION_KEYS.bgPulses, {
-          v: 4, seed, w: boardW, h: boardH, at: Date.now(),
+          v: 5, seed, w: boardW, h: boardH, at: Date.now(),
           ...traffic.snapshot(),
           a: ambient.snapshot(),
         });
       }
       function restorePulses() {
         const data = readJson(sessionStore(), SESSION_KEYS.bgPulses);
-        if (!data || data.v !== 4 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
+        if (!data || data.v !== 5 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
         traffic.restore(data);
         ambient.restore(data.a);
         // Move everything on by the time the page change took (at most two seconds), so

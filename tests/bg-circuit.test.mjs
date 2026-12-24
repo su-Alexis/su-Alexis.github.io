@@ -802,6 +802,178 @@ test('mounting holes go in the corners first', () => {
   assert.ok(all.reduce((n, v) => n + v, 0) / all.length >= 2, `two or more on average (${all})`);
 });
 
+// ---------- The print, copper widths and edges ----------
+
+// Stage 4 (owner request, December 24, 2026), from a second review, of 34 real boards: part
+// numbers and names printed beside things, wide copper where the power runs, a row of vias
+// along the edge and the dots a placing machine lines the board up by.
+const PX = 10; // px to a cell, as in bg-circuit.js
+const printed = [...desktops, ...edgeBoards, ...boards];
+const textBox = ({ text, x, y, size, turned }) => {
+  const long = text.length * size * 0.62;
+  const [w, h] = turned ? [size, long] : [long, size];
+  return { text, x0: x - w / 2, y0: y - h / 2, x1: x + w / 2, y1: y + h / 2 };
+};
+const boxAround = (points) => ({ x0: Math.min(...points.map(([x]) => x)), y0: Math.min(...points.map(([, y]) => y)), x1: Math.max(...points.map(([x]) => x)), y1: Math.max(...points.map(([, y]) => y)) });
+const overlap = (a, b, gap = 0) => a.x0 - gap < b.x1 && a.x1 + gap > b.x0 && a.y0 - gap < b.y1 && a.y1 + gap > b.y0;
+// Spots every 2 px along a trace, each with half the copper's width.
+const spotsOn = (trace) => trace.points.slice(1).flatMap(([x, y], i) => {
+  const [fx, fy] = trace.points[i];
+  const steps = Math.max(Math.abs(x - fx), Math.abs(y - fy)) * 5;
+  return Array.from({ length: steps + 1 }, (_, k) => [(fx + ((x - fx) * k) / steps) * PX, (fy + ((y - fy) * k) / steps) * PX, trace.width / 2]);
+});
+
+test('every part has a number of its own, by kind, counted in reading order', () => {
+  const LETTER = { res: 'R', cap: 'C', can: 'C', led: 'D', guard: 'D', crystal: 'Y', coil: 'L', fet: 'Q', plug: 'J', cell: 'BT', button: 'SW', magnetics: 'T' };
+  for (const { chips } of printed) {
+    assert.equal(new Set(chips.map((part) => part.ref)).size, chips.length, 'no two alike');
+    const last = {};
+    const row = (part) => Math.floor((part.y0 + part.y1) / 2 / 12);
+    for (const part of [...chips].sort((a, b) => row(a) - row(b) || a.x0 + a.x1 - b.x0 - b.x1 || a.y0 + a.y1 - b.y0 - b.y1)) {
+      const [, letter, number] = part.ref.match(/^([A-Z]+)(\d+)$/);
+      if (part.type) assert.equal(letter, LETTER[part.type] || 'J', `${part.type} is ${part.ref}`);
+      assert.equal(Number(number), (last[letter] || 0) + 1, `${part.ref} is in order`);
+      last[letter] = Number(number);
+      if (part.numbered) assert.equal(part.label, part.ref, 'the number on it is the same one');
+    }
+  }
+});
+
+test('nothing printed touches a wire, a part, a via, a hole or other print', () => {
+  let marked = 0;
+  let count = 0;
+  for (const board of printed) {
+    const { texts, lines, arrows, plate } = board.print;
+    const boxes = texts.map(textBox);
+    if (plate) boxes.push({ text: 'the name plate', x0: plate.x0 * PX, y0: plate.y0 * PX, x1: plate.x1 * PX, y1: plate.y1 * PX });
+    boxes.forEach((box, i) => boxes.slice(i + 1).forEach((other) => assert.ok(!overlap(box, other), `${box.text} on ${other.text}`)));
+    for (const points of [...lines, ...arrows]) for (const box of boxes) assert.ok(!overlap(box, boxAround(points)), `${box.text} on a chip's corner mark`);
+    const spots = [
+      ...board.traces.flatMap(spotsOn),
+      ...board.traces.filter((t) => t.via).map((t) => [...t.points[t.points.length - 1].map((v) => v * PX), t.test ? 4 : Math.max(2.4, t.width * 0.62)]),
+      ...[...board.stitches, ...board.edgeVias].map(([x, y]) => [x * PX, y * PX, 1.7]),
+      ...board.fiducials.map(([x, y]) => [x * PX, y * PX, 7]),
+      ...board.holes.map(([x, y]) => [x * PX, y * PX, 19]),
+      ...board.chips.flatMap((part) => part.sides.flatMap((side) => side.pins.map(([x, y]) => [x * PX, y * PX, 3]))),
+    ];
+    // Looked up by 40 px squares: every spot against every text would take minutes.
+    const near = new Map();
+    for (const box of boxes) {
+      for (let x = Math.floor((box.x0 - 20) / 40); x * 40 <= box.x1 + 20; x += 1) {
+        for (let y = Math.floor((box.y0 - 20) / 40); y * 40 <= box.y1 + 20; y += 1) near.set(`${x},${y}`, [...(near.get(`${x},${y}`) || []), box]);
+      }
+    }
+    for (const [x, y, half] of spots) {
+      for (const box of near.get(`${Math.floor(x / 40)},${Math.floor(y / 40)}`) || []) assert.ok(!overlap({ x0: x, y0: y, x1: x, y1: y }, box, half), `${box.text} at ${Math.round(x)},${Math.round(y)}`);
+    }
+    // The corner marks keep off the lines that pass by them.
+    const wires = new Map();
+    for (const spot of board.traces.flatMap(spotsOn)) {
+      const key = `${Math.floor(spot[0] / 20)},${Math.floor(spot[1] / 20)}`;
+      wires.set(key, wires.get(key) || []);
+      wires.get(key).push(spot);
+    }
+    for (const points of [...lines, ...arrows]) {
+      const run = arrows.includes(points) ? [...points, points[0]] : points;
+      run.slice(1).forEach(([x, y], i) => {
+        const [fx, fy] = run[i];
+        const steps = Math.ceil(Math.max(Math.abs(x - fx), Math.abs(y - fy)));
+        for (let k = 0; k <= steps; k += 1) {
+          const [mx, my] = [fx + ((x - fx) * k) / steps, fy + ((y - fy) * k) / steps];
+          for (let kx = -1; kx <= 1; kx += 1) {
+            for (let ky = -1; ky <= 1; ky += 1) {
+              for (const [wx, wy, half] of wires.get(`${Math.floor(mx / 20) + kx},${Math.floor(my / 20) + ky}`) || []) assert.ok(Math.hypot(wx - mx, wy - my) > half + 1, `a corner mark on a line at ${Math.round(mx)},${Math.round(my)}`);
+            }
+          }
+        }
+      });
+    }
+    for (const part of board.chips) {
+      const body = { x0: part.x0 * PX, y0: part.y0 * PX, x1: part.x1 * PX, y1: part.y1 * PX };
+      for (const box of boxes) assert.ok(!overlap(box, body, part.kind === 'passive' && !['crystal', 'button'].includes(part.type) ? 4 : 0), `${box.text} on ${part.ref}`);
+    }
+    // And real boards print a number by nearly everything.
+    const said = new Set(texts.map(({ text }) => text.split(' ')[0]));
+    const small = board.chips.filter((part) => ['res', 'cap', 'led'].includes(part.type));
+    count += small.length;
+    marked += small.filter((part) => said.has(part.ref)).length;
+  }
+  assert.ok(marked / count > 0.85, `most small parts have their number beside them (${Math.round((marked / count) * 100)}%)`);
+});
+
+test('power runs in wide copper, signals and MKb<3\'s own lines do not, and wide copper keeps its distance', () => {
+  for (const board of [...desktops, ...edgeBoards]) {
+    for (const trace of board.traces) {
+      const power = trace.signal === 'power' && !trace.chip.hero && !(trace.end && trace.end.hero);
+      assert.equal(trace.width > 1.2, power, `${trace.signal} from ${trace.chip.ref}: ${trace.width} px`);
+    }
+    const phases = board.traces.filter((t) => t.chip.type === 'fet' || t.chip.type === 'coil');
+    assert.ok(phases.length >= 4 && phases.every((t) => t.width >= 3 * 1.2), 'widest where the current is highest');
+    // The gap to every other line, and to any part it does not belong to.
+    const spots = new Map();
+    for (const trace of board.traces) {
+      for (const spot of spotsOn(trace)) {
+        const key = `${Math.floor(spot[0] / 20)},${Math.floor(spot[1] / 20)}`;
+        if (!spots.has(key)) spots.set(key, []);
+        spots.get(key).push([trace, ...spot]);
+      }
+    }
+    for (const trace of board.traces.filter((t) => t.width > 1.2)) {
+      for (const [x, y, half] of spotsOn(trace)) {
+        for (let kx = -1; kx <= 1; kx += 1) {
+          for (let ky = -1; ky <= 1; ky += 1) {
+            for (const [other, ox, oy, otherHalf] of spots.get(`${Math.floor(x / 20) + kx},${Math.floor(y / 20) + ky}`) || []) {
+              if (other === trace) continue;
+              const gap = Math.hypot(ox - x, oy - y) - half - otherHalf;
+              // (Two lines on one part's two pads may come closer: the pads are between them.)
+              if (gap < 1.5) assert.ok([trace.chip, trace.end].some((part) => part && [other.chip, other.end].includes(part)), `${gap.toFixed(1)} px between ${trace.chip.ref} and ${other.chip.ref}`);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('a row of vias runs just inside the top and left edges, and three fiducials stand in an L', () => {
+  const share = []; // of those two edges with a via at every cell; ports and lines take the rest
+  for (const board of [...desktops.map((b) => ({ ...b, cols: 192, rows: 95 })), ...edgeBoards]) {
+    const { cols, rows, edgeVias, fiducials } = board;
+    assert.ok(edgeVias.every(([x, y]) => x === 1 || y === 1), 'along those two edges only');
+    const crossed = new Set(board.traces.flatMap((t) => [`${t.points[0]}`, ...walk(t.points).cells]));
+    for (const via of edgeVias) assert.ok(!crossed.has(`${via}`), 'never on a line that crosses the edge');
+    share.push(edgeVias.length / (cols + rows));
+    assert.equal(fiducials.length, 3);
+    const corner = ([x, y]) => `${x > cols / 2 ? 'right' : 'left'} ${y > rows / 2 ? 'bottom' : 'top'}`;
+    assert.deepEqual(fiducials.map(corner).sort(), ['left bottom', 'left top', 'right top'], 'MKb<3 has the fourth corner');
+    for (const [x, y] of fiducials) {
+      assert.ok(Math.min(x, cols - x) + Math.min(y, rows - y) <= 32, 'near its corner');
+      for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) assert.ok(!crossed.has(`${x + dx},${y + dy}`), 'with bare board round it');
+      for (const part of board.chips) assert.ok(x + 1 < part.x0 || x - 1 > part.x1 || y + 1 < part.y0 || y - 1 > part.y1, `clear of ${part.ref}`);
+    }
+  }
+  assert.ok(share.every((v) => v > 0.08), `some on every board (${Math.min(...share).toFixed(2)})`);
+  assert.ok(share.reduce((n, v) => n + v, 0) / share.length > 0.4, 'about half the way along, on average');
+});
+
+test('each computer\'s board has one name plate in view, new every boot, with nothing on it that is a real mark', () => {
+  const serials = new Set();
+  for (const board of edgeBoards) {
+    const { plate } = board.print;
+    assert.ok(plate, `one, ${board.where}`);
+    assert.ok(plate.x0 >= 0 && plate.y0 >= 0 && plate.x1 <= board.cols && plate.y1 <= board.rows, `in view, ${board.where}`);
+    assert.match(plate.serial, /^S\/N [0-9A-F]{4}-[0-9A-F]{4}$/);
+    serials.add(plate.serial);
+  }
+  assert.equal(serials.size, edgeBoards.length, 'a serial number each');
+  // A certification mark is a legal claim, not decoration.
+  for (const board of printed) for (const { text } of board.print.texts) assert.doesNotMatch(text, /\b(CE|FCC|UL|UKCA|ROHS|94V)\b/i);
+  // The same board on the next page, print and all.
+  const again = planBoard(192, 108, 28, 1, { cols: 192, rows: 95 });
+  assert.deepEqual(again.print, desktops[0].print);
+  assert.deepEqual([again.edgeVias, again.fiducials], [desktops[0].edgeVias, desktops[0].fiducials]);
+});
+
 // ---------- MKb<3's rules on every boot ----------
 
 // The rare failures (December 24, 2026): a sweep of many boards on 15 screens found MKb<3
