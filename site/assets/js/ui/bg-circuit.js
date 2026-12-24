@@ -580,12 +580,18 @@ export function planBoard(cols, rows, partCount, seed = null, view = null) {
   try {
     // A board whose MKb<3 neighbours could not all be wired out to the rest of it (rare:
     // a tight spot) is laid out again, a few times at most.
+    // A narrow phone rarely has room for an open ring at all, and a layout that left
+    // MKb<3 out used to pass as "open" there, so 360 px phones never showed it: a board
+    // without it now only stands if none of the attempts had it.
     let board = null;
+    let withHero = null;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       board = layOut(cols, rows, partCount, view);
+      if (!board.chips.some((part) => part.hero)) continue;
+      withHero = board;
       if (heartIsOpen(board)) break;
     }
-    return board;
+    return withHero || board;
   } finally {
     random = Math.random;
   }
@@ -638,6 +644,10 @@ export function heartIsOpen(board) {
 
 function layOut(cols, rows, partCount, view) {
   const grid = makeGrid(cols, rows);
+  // The window's part of the board (view, in grid cells) when that is known: the
+  // processor goes where it will be seen, not off in a corner of a larger screen.
+  const seenCols = view ? Math.min(cols, Math.max(40, view.cols)) : cols;
+  const seenRows = view ? Math.min(rows, Math.max(40, view.rows)) : rows;
   const route = makeRouter(grid);
   const budget = { left: ROUTE_BUDGET };
   const parts = [];
@@ -684,6 +694,16 @@ function layOut(cols, rows, partCount, view) {
     return runs;
   }
 
+  // MKb<3's left and top sides belong to its memory and its PCH: true when `side` is one
+  // of those and `other` is neither. (connectAll used to hand their spare pins to any
+  // chip nearby, on about one board in five, sometimes one off the screen.) A narrow
+  // phone has no room for the PCH, so there any chip in view will do.
+  function heroOnly(part, side, other) {
+    if (!part.hero || !part.companions || (side.out[0] !== -1 && side.out[1] !== -1)) return false;
+    if (part.companions.includes(other)) return false;
+    return part.companions.some((c) => c.label === 'PCH') || other.x1 > seenCols || other.y1 > seenRows;
+  }
+
   // Wires part a to part b: their facing sides, pin to pin, as one bundle. With
   // `anySide`, a's other sides are tried in turn (best first) until a bundle is laid,
   // even one facing away (its traces then wrap around the part); true once one is.
@@ -697,6 +717,7 @@ function layOut(cols, rows, partCount, view) {
     const ranked = (part, v, wide) => {
       const unit = scale(v, 1 / (Math.hypot(v[0], v[1]) || 1));
       return part.sides
+        .filter((side) => !heroOnly(part, side, part === a ? b : a))
         .filter((side) => (wide || dot(side.out, unit) > -0.2) && freeRuns(side).length)
         .sort((s, t) => dot(t.out, unit) - dot(s.out, unit));
     };
@@ -789,9 +810,32 @@ function layOut(cols, rows, partCount, view) {
     });
   }
 
+  // Would a line planned this way get past the window's edge on the side it leaves by?
+  // (MKb<3's right and bottom: `out` is east or south.) Lays nothing.
+  function runsOff(start, steps, out) {
+    let [x, y] = start;
+    for (let i = 0; i < steps.length; i += 1) {
+      const [dx, dy] = steps[i];
+      const v = grid.get(x + dx, y + dy);
+      if (!(v === FREE || (v === KEEP && i === 0)) || (dx && dy && grid.crossed(x, y, x + dx, y + dy))) return false;
+      x += dx;
+      y += dy;
+      if (out[0] ? x >= seenCols : y >= seenRows) return true;
+    }
+    return false;
+  }
+
   // A bus of the run's pins escaping off across the board.
   function escape(part, run, out) {
-    const plans = planBus(run, out);
+    let plans = planBus(run, out);
+    if (part.hero) {
+      // MKb<3's buses always run off their own edge of the window: about one board in
+      // sixty planned one that wandered along the edge or into the other bus and stopped
+      // short. A few more plans are tried, then straight out.
+      const good = () => run.every((pin, i) => runsOff(pin, plans[i], out));
+      for (let tries = 0; tries < 12 && !good(); tries += 1) plans = planBus(run, out);
+      if (!good()) plans = run.map(() => Array(24).fill(out));
+    }
     const bus = [];
     run.forEach((pin, i) => {
       const laid = layTrace(grid, pin, plans[i]);
@@ -836,10 +880,6 @@ function layOut(cols, rows, partCount, view) {
     return part;
   };
   const between = (lo, hi) => randInt(lo, Math.max(lo, hi));
-  // The processor goes where it will be seen: inside the window's part of the board
-  // (view, in grid cells) when that is known, not off in a corner of a larger screen.
-  const seenCols = view ? Math.min(cols, Math.max(40, view.cols)) : cols;
-  const seenRows = view ? Math.min(rows, Math.max(40, view.rows)) : rows;
   let cpu = null;
   let reachOut = null; // MKb<3's neighbours' way out to the board (set below)
   // MKb<3 sits in the bottom-right corner of the window (owner request, October 15, 2026):
@@ -849,12 +889,12 @@ function layOut(cols, rows, partCount, view) {
   // Always a healthy size (owner request, October 17, 2026: it could come out small).
   for (let tries = 0; tries < 30 && !cpu; tries += 1) {
     const n = randInt(HERO_SIZE[0], HERO_SIZE[1]);
-    if (n + 16 > cols || n + 16 > rows) break;
+    if (n + 16 > cols || n + 16 > rows) continue; // a smaller one may still fit
     cpu = place(makeBga(seenCols - n - between(6, 9), seenRows - n - between(6, 9), n), 6);
   }
   for (let tries = 0; tries < 40 && !cpu; tries += 1) {
     const n = randInt(HERO_SIZE[0], HERO_SIZE[1]);
-    if (n + 16 > cols || n + 16 > rows) break;
+    if (n + 16 > cols || n + 16 > rows) continue; // a smaller one may still fit
     cpu = place(makeBga(between(Math.round(seenCols * 0.15), Math.round(seenCols * 0.85) - n), between(Math.round(seenRows * 0.12), Math.round(seenRows * 0.88) - n), n), 6);
   }
   if (cpu) cpu.hero = true;
