@@ -33,7 +33,12 @@ const SCENARIO = new Set(SCENARIO_IDS);
 
 // Keys and mission flags come back in their fixed order; the scenario list keeps the order
 // it was stored in (the order things happened on the lab network), duplicates dropped.
+// fallback: the flags while the browser refuses to store them (site data blocked, storage
+// full), so missions still progress until the page goes (doctrine section 8). null when
+// storage works, which keeps two open tabs sharing it.
+let fallback = null;
 function readFlags() {
+  if (fallback) return [...fallback];
   const stored = readJson(localStore(), PROGRESS_STORAGE_KEY);
   if (!isPlainObject(stored) || ownField(stored, 'v') !== PROGRESS_VERSION) return [];
   const flags = ownField(stored, 'flags');
@@ -110,8 +115,11 @@ export function resetMissions() {
 // Keys and mission flags in their fixed order, then the scenario list in its own.
 function writeFlags(list) {
   const flags = [...ALL_FLAGS.filter((id) => !SCENARIO.has(id) && list.includes(id)), ...[...new Set(list)].filter((id) => SCENARIO.has(id))];
-  if (flags.length === 0) removeKey(localStore(), PROGRESS_STORAGE_KEY);
-  else writeJson(localStore(), PROGRESS_STORAGE_KEY, { v: PROGRESS_VERSION, flags });
+  const store = localStore();
+  let kept = store !== null;
+  if (flags.length === 0) removeKey(store, PROGRESS_STORAGE_KEY);
+  else kept = writeJson(store, PROGRESS_STORAGE_KEY, { v: PROGRESS_VERSION, flags });
+  fallback = kept ? null : flags;
 }
 
 // Names of the encrypted-by-default VMs this browser has the key for, in VMS order.

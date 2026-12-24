@@ -1066,8 +1066,8 @@ function linuxFileManager(guest, start, openFile, { flavor = 'caja', user, onFil
 // The text editor (ui/guest-editor.js) in an app window: one per desktop, kept while its
 // window is open; opening a file loads it (asking first about unsaved changes). Its title
 // follows the document ("*notes.txt - Notepad"). changed() runs after it saves.
-// opened(path): a file was opened (mission events, layers/layer2.js).
-function editorApp({ windows, guest, id, flavor, placement, changed, opened = () => {} }) {
+// opened(path), saved(path): a file was opened or saved (mission events, layers/layer2.js).
+function editorApp({ windows, guest, id, flavor, placement, changed, opened = () => {}, saved = () => {} }) {
   let editor = null;
   let app = null;
   let title = '';
@@ -1080,6 +1080,7 @@ function editorApp({ windows, guest, id, flavor, placement, changed, opened = ()
           if (app && windows.isOpen(id)) windows.rename(app, text);
         },
         onFilesChanged: changed,
+        onSaved: saved,
       });
       app = windows.open(id, title, editor.node, placement);
       windows.rename(app, title);
@@ -1109,7 +1110,7 @@ function openBrowser({ windows, life, id, platform, home, running, reducedMotion
   let title = '';
   const browser = createBrowser({
     flavor: id, platform, home, running, reducedMotion,
-    later: life.later, every: life.every,
+    later: life.later,
     onTitle: (text) => {
       title = text;
       if (app && windows.isOpen(id)) windows.rename(app, text);
@@ -1227,7 +1228,7 @@ export function mountWinbowsDesktop({ vm, guest, consoleNode, resumed = false, r
     if (explorer) explorer.refresh();
     drawIcons();
   };
-  const openNotepad = editorApp({ windows, guest, id: 'notepad', flavor: 'notepad', placement: box(0.26, 0.1, 0.5, 0.58), changed, opened: (path) => onEvent('opened', path) });
+  const openNotepad = editorApp({ windows, guest, id: 'notepad', flavor: 'notepad', placement: box(0.26, 0.1, 0.5, 0.58), changed, opened: (path) => onEvent('opened', path), saved: (path) => onEvent('saved', path) });
   const isPicture = (node) => /\.png$/i.test(nameOf(node));
   const openFile = (node) => (isPicture(node) ? openPhotos(node) : openNotepad(node));
   // segments: the folder to show (a folder on the desktop opens there).
@@ -1836,7 +1837,7 @@ export function mountParrotDesktop({ vm, guest, consoleNode, resumed = false, re
     onFilesChanged();
     if (browser) browser.refresh();
   };
-  const openEditor = editorApp({ windows, guest, id: 'editor', flavor: 'pluma', placement: box(0.28, 0.1, 0.52, 0.6), changed, opened: (path) => onEvent('opened', path) });
+  const openEditor = editorApp({ windows, guest, id: 'editor', flavor: 'pluma', placement: box(0.28, 0.1, 0.52, 0.6), changed, opened: (path) => onEvent('opened', path), saved: (path) => onEvent('saved', path) });
   const openTickets = ticketsApp({ vm, guest, windows, life, changed, onEvent });
   const openTrash = () => windows.open('trash', 'Trash', el('p', { className: 'win-empty', text: 'Trash is empty.' }), box(0.4, 0.3, 0.32, 0.3));
   // Caja, titled with the folder it shows, as MATE does.
@@ -2054,7 +2055,7 @@ export function mountUbuntuDesktop({ vm, guest, consoleNode, resumed = false, re
     onFilesChanged();
     if (browser) browser.refresh();
   };
-  const openEditor = editorApp({ windows, guest, id: 'editor', flavor: 'gnome', placement: box(0.26, 0.08, 0.52, 0.62), changed, opened: (path) => onEvent('opened', path) });
+  const openEditor = editorApp({ windows, guest, id: 'editor', flavor: 'gnome', placement: box(0.26, 0.08, 0.52, 0.62), changed, opened: (path) => onEvent('opened', path), saved: (path) => onEvent('saved', path) });
   // Tickets (Blue 1 on ubuntu-blue): only on a machine that seats a mission.
   const openTickets = ticketsApp({ vm, guest, windows, life, changed, onEvent });
   const openTrash = () => windows.open('trash', 'Trash', el('p', { className: 'win-empty', text: 'Trash is Empty' }), box(0.4, 0.28, 0.34, 0.32));

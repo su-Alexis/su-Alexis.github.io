@@ -128,7 +128,9 @@ function reportResult(event) {
 function reportCommands(results) {
   for (const result of Array.isArray(results) ? results : []) reportResult(result);
 }
-// Files saved since the last look: each new or changed file is a 'saved' event.
+// Files saved since the last look: each new or changed file is a 'saved' event. An
+// editor also reports its own saves (ui/guest-desktop.js editorApp), so saving a file
+// again without changing it still counts, as after vm reset-missions.
 function reportSaved(con, vmId) {
   const now = new Map(exportFiles(con.guest).files);
   for (const [path, text] of now) if (con.files.get(path) !== text) reportMission(vmId, 'saved', path);
@@ -225,8 +227,8 @@ function buildConsole(vm, saved, resumed) {
   refreshPrompt();
 
   // Prints lines one after another, each after its own pause (ms), then gives the prompt
-  // back. Stops if the console has left the page (the VM was powered off).
-  const stream = (entries) => {
+  // back and calls onDone. Stops if the console has left the page (the VM was powered off).
+  const stream = (entries, onDone = () => {}) => {
     row.hidden = true;
     let i = 0;
     const next = () => {
@@ -236,6 +238,7 @@ function buildConsole(vm, saved, resumed) {
         refreshPrompt();
         save();
         input.focus({ preventScroll: true });
+        onDone();
         return;
       }
       const entry = entries[i];
@@ -286,6 +289,7 @@ function buildConsole(vm, saved, resumed) {
         con.log.push({ kind: keptCmd.kind, text: keptCmd.text.slice(0, VM_LOG.length) });
         con.log = con.log.slice(-VM_LOG.lines);
       };
+      let streamed = false;
       if (result.clear) {
         // A cleared screen may come with a new one (vim's).
         logEl.replaceChildren();
@@ -295,7 +299,8 @@ function buildConsole(vm, saved, resumed) {
         // Streamed output (apt): lines arrive over time, the prompt hidden until the
         // command is done, as on a real terminal.
         printCmd();
-        stream(result.lines);
+        streamed = true;
+        stream(result.lines, () => reportCommands(result.results));
       } else {
         printCmd();
         print(result.lines);
@@ -309,7 +314,9 @@ function buildConsole(vm, saved, resumed) {
       save();
       // mkdir changed the VM's files: keep them for the session.
       if (result.changed) writeVmFiles(vm.id, exportFiles(guest));
-      reportCommands(result.results);
+      // A streamed command counts when its output ends, not when it starts; if the VM is
+      // powered off before that, it never finished.
+      if (!streamed) reportCommands(result.results);
       // Something the guest's desktop acts on: a blue screen, the console closing
       // (features/guest-engine.js, Winbows processes).
       if (result.event && con.desktop && con.desktop.guestEvent) con.desktop.guestEvent(result.event);
