@@ -17,6 +17,50 @@
   <link rel="stylesheet" href="../assets/css/layer1.css">
   <link rel="stylesheet" href="../assets/css/terminal.css">
   <link rel="stylesheet" href="../assets/css/layer2.css">
+  <!-- Every module app.js imports, so they load together, not level by level. tests/preload.test.mjs checks the list. -->
+  <link rel="modulepreload" href="../assets/js/core/constants.js">
+  <link rel="modulepreload" href="../assets/js/utils/dom.js">
+  <link rel="modulepreload" href="../assets/js/ui/terminal-ui.js">
+  <link rel="modulepreload" href="../assets/js/ui/status-scramble.js">
+  <link rel="modulepreload" href="../assets/js/ui/cert-verify.js">
+  <link rel="modulepreload" href="../assets/js/ui/shot-viewer.js">
+  <link rel="modulepreload" href="../assets/js/core/router.js">
+  <link rel="modulepreload" href="../assets/js/core/layer-loader.js">
+  <link rel="modulepreload" href="../assets/js/data/commands.js">
+  <link rel="modulepreload" href="../assets/js/utils/validate.js">
+  <link rel="modulepreload" href="../assets/js/features/command-engine.js">
+  <link rel="modulepreload" href="../assets/js/core/storage.js">
+  <link rel="modulepreload" href="../assets/js/core/state.js">
+  <link rel="modulepreload" href="../assets/js/ui/hello-animation.js">
+  <link rel="modulepreload" href="../assets/js/ui/matrix-rain.js">
+  <link rel="modulepreload" href="../assets/js/ui/backgrounds.js">
+  <link rel="modulepreload" href="../assets/js/ui/fork-bomb.js">
+  <link rel="modulepreload" href="../assets/js/ui/btop.js">
+  <link rel="modulepreload" href="../assets/js/ui/rm-rf.js">
+  <link rel="modulepreload" href="../assets/js/ui/hunt.js">
+  <link rel="modulepreload" href="../assets/js/ui/lab-progress.js">
+  <link rel="modulepreload" href="../assets/js/ui/vm-session.js">
+  <link rel="modulepreload" href="../assets/js/ui/theme.js">
+  <link rel="modulepreload" href="../assets/js/ui/screensaver.js">
+  <link rel="modulepreload" href="../assets/js/features/puzzles.js">
+  <link rel="modulepreload" href="../assets/js/data/puzzles.js">
+  <link rel="modulepreload" href="../assets/js/data/shell-text.js">
+  <link rel="modulepreload" href="../assets/js/data/hello.js">
+  <link rel="modulepreload" href="../assets/js/ui/hex-float.js">
+  <link rel="modulepreload" href="../assets/js/ui/bg-synthwave.js">
+  <link rel="modulepreload" href="../assets/js/ui/bg-starfield.js">
+  <link rel="modulepreload" href="../assets/js/ui/bg-circuit.js">
+  <link rel="modulepreload" href="../assets/js/ui/bg-spheres.js">
+  <link rel="modulepreload" href="../assets/js/features/mission-engine.js">
+  <link rel="modulepreload" href="../assets/js/features/scenario.js">
+  <link rel="modulepreload" href="../assets/js/ui/canvas-bg.js">
+  <link rel="modulepreload" href="../assets/js/data/missions/index.js">
+  <link rel="modulepreload" href="../assets/js/data/scenarios/index.js">
+  <link rel="modulepreload" href="../assets/js/data/missions/ws01-baseline.js">
+  <link rel="modulepreload" href="../assets/js/data/missions/red-1.js">
+  <link rel="modulepreload" href="../assets/js/data/missions/red-2.js">
+  <link rel="modulepreload" href="../assets/js/data/missions/blue-1.js">
+  <link rel="modulepreload" href="../assets/js/data/scenarios/web01.js">
   <!-- blocking="render": the shells are restored before the first frame, so they carry across the page slide. -->
   <script type="module" src="../assets/js/core/app.js" blocking="render"></script>
 </head>
