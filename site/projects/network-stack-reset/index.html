@@ -109,17 +109,17 @@
             <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
             <div class="identity-summary">
               <p>Network Stack Reset is the heavy option for when Windows networking is truly broken. It resets TCP/IP, IPv6, Winsock and the WinHTTP proxy, and needs a reboot to finish.</p>
-              <p>Before it changes anything it backs up the netsh configuration, the Winsock provider list and any hand-set IPv4 DNS servers, and it restores those DNS servers after the reset. A static IP address, gateway or route is saved in the backup but not put back for you. Gateway, internet and DNS tests run before the reset, and a verify mode you run after the reboot repeats them in the same log.</p>
+              <p>Before it changes anything it backs up the netsh configuration, the Winsock provider list, and any static IP addresses, gateways, persistent routes and DNS servers, IPv4 and IPv6. After the reset it puts the static settings back and checks that Windows stored the addresses and routes. Gateway, internet and DNS tests run before the reset, and a verify mode you run after the reboot repeats them in the same log and checks the addresses and routes again.</p>
             </div>
             <div class="overview-columns">
               <div class="area">
                 <h2>Key Features</h2>
                 <ul class="area-list">
                   <li>Full reset of TCP/IP, IPv6, Winsock and the WinHTTP proxy</li>
-                  <li>Backs up netsh config, Winsock providers and manual IPv4 DNS, then restores the DNS servers</li>
+                  <li>Backs up netsh config, Winsock providers, static IP addresses, gateways, persistent routes and manual IPv4 and IPv6 DNS, then puts the static settings back</li>
                   <li>Gateway, internet and DNS tests before the reset; a verify mode to run after the reboot</li>
-                  <li>Menu with reset, dry run and verify modes</li>
-                  <li>Optional firewall reset</li>
+                  <li>Menu with reset, dry run, verify and restore modes; restore puts the saved static settings back if any went missing</li>
+                  <li>Optional firewall reset, which exports the current rules first and is skipped if the export fails</li>
                   <li>Choice of restart, shutdown or neither when finished</li>
                   <li>Numbered, logged steps with pass/fail results</li>
                   <li>Cancellable 15-second countdown before the restart</li>
@@ -146,7 +146,7 @@
           <div class="module-bar"><span>module // notes</span><span class="module-state"><span class="status-dot" aria-hidden="true"></span>online</span></div>
           <div class="module-body">
             <h2 id="notes-heading">Notes</h2>
-            <p>The script is published on GitHub with its full documentation. For lighter problems, Network Refresh clears caches and renews DHCP without a reboot.</p>
+            <p>The script is published on GitHub with its full documentation. Whether a static IP address is still there after the reboot has not been tested on Windows 11, so write yours down first and run the verify mode afterwards. The WinHTTP proxy is cleared on purpose; its old setting is kept in the log. The screenshots show an earlier version, before the restore option was added. For lighter problems, Network Refresh clears caches and renews DHCP without a reboot.</p>
           </div>
         </section>
         <section class="module module-wide boot-step step-3" id="module-screenshots" aria-labelledby="screenshots-heading">

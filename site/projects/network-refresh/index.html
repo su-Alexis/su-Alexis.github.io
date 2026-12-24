@@ -109,7 +109,7 @@
             <p class="project-status">Status: <span class="status-tag">[ ACTIVE ]</span></p>
             <div class="identity-summary">
               <p>Network Refresh is the first thing to try when a connection misbehaves. It clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then checks whether it worked. If the network is still down, it points to Network Stack Reset.</p>
-              <p>Checks use Test-Connection and Resolve-DnsName, because ipconfig, nslookup and ping can report success when the connection is still broken. Results are shown as a before/after table.</p>
+              <p>Checks use Test-Connection and Resolve-DnsName, because ipconfig, nslookup and ping can report success when the connection is still broken. Some networks block ping, so if the internet does not answer one, it tries a TCP connection and then asks Windows before calling it down. Results are shown as a before/after table.</p>
             </div>
             <div class="overview-columns">
               <div class="area">
