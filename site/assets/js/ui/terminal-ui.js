@@ -596,6 +596,8 @@ export function mountTerminal(primaryRoot) {
         if (proc.target === 'tty1') {
           // The login shell died: getty logs the visitor in again on a fresh tty1.
           if (isRoot) setRoot(false);
+          // What ran in it goes with it: btop has the keyboard, and would keep it.
+          if (btop && btop.shellId === 'tty1') btop.quit();
           const primary = shells.get('tty1');
           if (primary) primary.relogin();
         } else {
@@ -1720,6 +1722,11 @@ export function mountTerminal(primaryRoot) {
       metrics,
       // The login shell was killed: start a fresh session on this tty.
       relogin() {
+        // A password prompt dies with the session, and so does the line being typed: once
+        // the prompt is a normal one again, a half-typed password would show.
+        if (pendingSudo) endPassword();
+        input.value = '';
+        updateMirror();
         output.replaceChildren();
         if (log && log.isConnected) log.remove();
         shellState.transcript = [];

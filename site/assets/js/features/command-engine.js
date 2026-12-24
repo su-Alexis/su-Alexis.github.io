@@ -72,7 +72,8 @@ function segments(path) {
 
 // Resolves a cd argument against the current directory, like a real shell: "~", "/",
 // absolute "~/a/b", relative "a/b", ".", "..", and trailing slashes. Returns a known
-// directory or null.
+// directory or null. Every step must exist, as in a real shell: cd shows and stores the
+// path as typed, so "anything/.." must not pass just because it ends somewhere known.
 export function resolvePath(cwd, arg) {
   if (arg === undefined || arg === '' || arg === '~' || arg === '/') return '~';
   if (typeof arg !== 'string' || !PATH_ARG.test(arg)) return null;
@@ -86,7 +87,10 @@ export function resolvePath(cwd, arg) {
   for (const part of rest.split('/')) {
     if (part === '' || part === '.') continue;
     if (part === '..') parts.pop();
-    else parts.push(part);
+    else {
+      parts.push(part);
+      if (!DIRS.has(`~/${parts.join('/')}`)) return null;
+    }
   }
   const path = parts.length ? `~/${parts.join('/')}` : '~';
   return DIRS.has(path) ? path : null;
@@ -186,7 +190,7 @@ function elevate(via, inner, shellEcho) {
 // The process table comes from the UI (ui/terminal-ui.js lists what is really running:
 // shells, the background, the screensaver...). It is still checked here, field by field.
 const PROCESS_NAME = /^[a-z0-9][a-z0-9:/._-]{0,23}$/;
-const PROCESS_TTY = /^(?:tty[1-3]|\?)$/;
+const PROCESS_TTY = new Set([...SHELL_IDS, '?']); // every shell the console can open
 const MAX_PROCESSES = 64;
 
 function cleanProcesses(value) {
@@ -199,7 +203,7 @@ function cleanProcesses(value) {
     const [pid, user, name, cmd, tty, cpu, mem] = ['pid', 'user', 'name', 'cmd', 'tty', 'cpu', 'mem'].map((key) => ownField(entry, key));
     if (!Number.isInteger(pid) || pid < 1 || pid > 9999999 || seen.has(pid)) continue;
     if ((user !== 'root' && user !== 'visitor') || typeof name !== 'string' || !PROCESS_NAME.test(name)) continue;
-    if (typeof cmd !== 'string' || cmd.length > 64 || hasControlChars(cmd) || typeof tty !== 'string' || !PROCESS_TTY.test(tty)) continue;
+    if (typeof cmd !== 'string' || cmd.length > 64 || hasControlChars(cmd) || typeof tty !== 'string' || !PROCESS_TTY.has(tty)) continue;
     const percent = (n) => (typeof n === 'number' && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0);
     seen.add(pid);
     list.push({ pid, user, name, cmd, tty, cpu: percent(cpu), mem: percent(mem) });
@@ -533,7 +537,9 @@ const HANDLERS = new Map([
       else if (proc.user === 'root' && !context.root) lines.push(err(`bash: kill: (${pid}) - Operation not permitted`));
       else pids.push(pid);
     }
-    const echo = ['kill', ...(signal === 'TERM' ? [] : [`-${SIGNAL_NUMBER[signal]}`]), ...rest.map(Number)].join(' ');
+    // A number that is no process of ours is free text (a phone number, a PIN): not kept.
+    const known = rest.every((arg) => context.processes.some((p) => p.pid === Number(arg)));
+    const echo = known ? ['kill', ...(signal === 'TERM' ? [] : [`-${SIGNAL_NUMBER[signal]}`]), ...rest.map(Number)].join(' ') : 'kill (arguments not kept)';
     return { lines, action: pids.length ? Object.freeze({ type: 'kill', signal, pids: Object.freeze(pids) }) : null, echo };
   }],
   // vm: the Layer 2 hypervisor (doctrine 1.8). Lists the VMs (data/commands.js VMS),

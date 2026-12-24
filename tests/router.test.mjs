@@ -2,7 +2,7 @@
 // map count, the lab is always a normal load, and modified clicks stay with the browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { siteRootFor, pageUrl, pageForPath, isPlainClick, softNavigate } from '../site/assets/js/core/router.js';
+import { siteRootFor, pageUrl, pageForPath, isPlainClick, softNavigate, landingScroll } from '../site/assets/js/core/router.js';
 import { PAGES } from '../site/assets/js/data/commands.js';
 
 test('the site root comes from this page and its place in the page map', () => {
@@ -49,4 +49,13 @@ test('modified or already-handled clicks stay with the browser', () => {
 test('without a running router the shell loads pages normally', () => {
   assert.equal(softNavigate('projects'), false);
   assert.equal(softNavigate('lab'), false);
+});
+
+test('coming back lands where the visitor was, going forward on the section or the top', () => {
+  assert.equal(landingScroll({ push: false, saved: 120, sectionTop: 1317 }), 120);
+  assert.equal(landingScroll({ push: false, saved: 0, sectionTop: 1317 }), 0, 'the top is a place too');
+  assert.equal(landingScroll({ push: false, saved: null, sectionTop: 1317 }), 1317, 'nothing recorded: the section');
+  assert.equal(landingScroll({ push: false, saved: null, sectionTop: null }), 0);
+  assert.equal(landingScroll({ push: true, saved: null, sectionTop: 1317 }), 1317);
+  assert.equal(landingScroll({ push: true, saved: 500, sectionTop: null }), 0, 'a new visit starts at the top');
 });
