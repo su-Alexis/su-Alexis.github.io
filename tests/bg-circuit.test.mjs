@@ -4,7 +4,7 @@
 // requests, October 14, 2026: the board has to read as a real routed circuit).
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planBoard, makeTraffic, makeAmbient, makeLights, chipDots, heartIsOpen } from '../site/assets/js/ui/bg-circuit.js';
+import { planBoard, makeTraffic, makeAmbient, makeLights, makeLeds, chipDots, heartIsOpen, isNet } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set
 // again before each test, so a run gives the same result every time and a test that fails
@@ -74,7 +74,8 @@ test('traces never share a point or a crossing, and never run through a part, po
         if (!(trace.end && cell === last)) assert.ok(!pins.has(cell), `trace runs over a pin at ${cell}`);
         const [x, y] = cell.split(',').map(Number);
         for (const c of chips) {
-          if (!['qfp', 'soic', 'bga', 'inductor'].includes(c.kind)) continue;
+          // The rest are rows of pads: headers, the power connector, two-pad parts.
+          if (!['qfp', 'soic', 'bga', 'port'].includes(c.kind) && !['crystal', 'fet', 'coil', 'can', 'cell', 'button'].includes(c.type)) continue;
           assert.ok(!(x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1), `point ${cell} inside a chip`);
         }
         assert.ok(!copper.has(cell), `point ${cell} inside the pour`);
@@ -115,7 +116,7 @@ test('parts keep clear of each other and stay on the board', () => {
 
 test('parts are wired to each other, not only to vias', () => {
   for (const { traces } of boards.filter((b) => b.cols >= 96)) {
-    assert.ok(traces.some((trace) => trace.end && trace.end.kind !== 'passive'), 'some part-to-part traces');
+    assert.ok(traces.some(isNet), 'some part-to-part traces');
   }
 });
 
@@ -123,7 +124,7 @@ test('parts are wired to each other, not only to vias', () => {
 function linksOf(board) {
   const links = new Map();
   for (const trace of board.traces) {
-    if (!trace.end || trace.end.kind === 'passive') continue;
+    if (!isNet(trace)) continue;
     if (!links.has(trace.bus)) links.set(trace.bus, { a: trace.chip, b: trace.end, lines: [] });
     // Lengths in grid steps stand in for pixels here.
     links.get(trace.bus).lines.push({ ...trace, length: trace.points.length * 10 });
@@ -186,9 +187,12 @@ test('a traffic snapshot puts every pulse back where it was, and bad values are 
 // Every wire lights up now and then (owner request, October 14, 2026: some hardly ever
 // did): the nets by fair turns of the traffic, the quiet lines by each part's cycle.
 function quietOf(board) {
-  const quiet = board.traces.filter((trace) => !trace.end || trace.end.kind === 'passive');
+  const quiet = board.traces.filter((trace) => !isNet(trace));
   const copies = new Map(quiet.map((trace) => [trace, { ...trace, length: trace.points.length * 10 }]));
-  for (const copy of copies.values()) copy.bus = copy.bus.map((t) => copies.get(t)).filter(Boolean);
+  for (const copy of copies.values()) {
+    copy.bus = copy.bus.map((t) => copies.get(t)).filter(Boolean);
+    if (copy.next) copy.next = copies.get(copy.next);
+  }
   return [...copies.values()];
 }
 
@@ -210,8 +214,9 @@ test('every wire on the board lights up within 16 seconds (MKb<3\'s random feeds
       for (const { part } of traffic.tick(0.05)) ambient.poke(part);
       for (const landed of ambient.tick(0.05)) if (landed.inward) traffic.kick(landed.part);
       for (const pulse of [...traffic.pulses, ...ambient.pulses]) lit.add(pulse.trace);
-      // MKb<3's right-side feeds sit outside the cap, bounded by their own lines.
-      assert.ok(ambient.pulses.filter((p) => !p.feed).length <= 110, 'the quiet lines stay under their cap');
+      // MKb<3's right-side feeds and the power corner sit outside the cap, bounded by
+      // their own lines.
+      assert.ok(ambient.pulses.filter((p) => !p.feed && !p.power).length <= 110, 'the quiet lines stay under their cap');
       assert.ok(ambient.pulses.filter((p) => p.feed).length <= quiet.length * 5, 'feeds bounded by their lines');
     }
     for (const trace of quiet) assert.ok(lit.has(trace), 'every feed lights up too');
@@ -227,9 +232,11 @@ test('the quiet lines wait for room rather than skip a turn, and skip lines out 
   for (let t = 0; t < 60 * 20; t += 1) {
     ambient.tick(0.05);
     for (const pulse of ambient.pulses) lit.add(pulse.trace);
-    assert.ok(ambient.pulses.filter((p) => !p.feed).length <= Math.max(4, Math.max(...quiet.map((q) => q.bus.length))));
+    assert.ok(ambient.pulses.filter((p) => !p.feed && !p.power).length <= Math.max(4, Math.max(...quiet.map((q) => q.bus.length))));
   }
-  for (const trace of lit) assert.ok(shown.has(trace) || trace.bus.some((t) => shown.has(t)), 'only bundles in view');
+  // (A phase of the power corner runs its whole row when any of it is in view.)
+  const row = (trace) => (trace.phase === undefined ? [] : quiet.filter((t) => t.phase === trace.phase));
+  for (const trace of lit) assert.ok([trace, ...trace.bus, ...row(trace)].some((t) => shown.has(t)), 'only bundles in view');
   assert.ok(lit.size > 0);
 });
 
@@ -250,11 +257,12 @@ test('an ambient snapshot comes back the same, and bad values are skipped', () =
   assert.equal(hostile.pulses.length, 0);
 });
 
-test('lines are coloured by what they carry: power and control in amber, data by its bus', () => {
+test('lines are coloured by what they carry: power, clocks and control in amber, data by its bus', () => {
   for (const board of boards) {
     for (const trace of board.traces) {
-      const touches = (kind) => trace.chip.kind === kind || (trace.end && trace.end.kind === kind);
-      const expected = touches('inductor') ? 'power' : touches('passive') ? 'control' : 'data';
+      const touches = (what) => [trace.chip, trace.end].some((part) => part && (part.kind === what || part.type === what));
+      // (The power corner's controller sends its transistors signals, not power.)
+      const expected = trace.chip.kind === 'power' || touches('cap') ? 'power' : touches('passive') ? 'control' : 'data';
       // MKb<3's lines follow their own rule, by side (tested below).
       if (trace.chip.hero || (trace.end && trace.end.hero)) continue;
       assert.equal(trace.signal, expected);
@@ -291,7 +299,7 @@ test('MKb<3 is named, placed bottom-right of the view, and wired by side: violet
     // Left and top always lead to a real part on screen, never a via or off the board.
     for (const t of [...bySide.left, ...bySide.top]) {
       const other = t.chip === hero ? t.end : t.chip;
-      assert.ok(other && other.kind !== 'passive' && !t.via, 'left and top wires end at a chip');
+      assert.ok(other && isNet(t) && !t.via, 'left and top wires end at a chip');
       assert.ok(other.x1 <= 192 && other.y1 <= 108 && other.x0 >= 0 && other.y0 >= 0, 'that chip is on screen');
     }
     assert.ok(bySide.left.length + bySide.top.length > 0, 'it is wired left or above');
@@ -403,6 +411,435 @@ test('MKb<3 is no closed loop: the parts on its left and top reach the rest of t
   const ring = new Set([hero, ...hero.companions]);
   const closed = board.traces.filter((t) => !t.end || (ring.has(t.chip) === ring.has(t.end)) || t.chip === hero || t.end === hero);
   assert.equal(heartIsOpen({ chips: board.chips, traces: closed }), false);
+});
+
+// ---------- The small parts round the chips ----------
+
+// Owner request, December 24, 2026: the parts any real board has, placed by the rules real
+// boards follow (seven were reviewed for it). Desktop boards, several boots' worth.
+const desktops = Array.from({ length: 12 }, (_, i) => planBoard(192, 108, 28, i + 1, { cols: 192, rows: 95 }));
+const typed = (board, type) => board.chips.filter((part) => part.type === type);
+// What a small part's two sides are wired to: [near side, far side].
+const wiresOf = (board, part) => part.sides.map((side) => board.traces.filter((t) => side.pins.some((pin) => same(pin, t.points[0]) || (t.end && same(pin, t.points[t.points.length - 1])))));
+const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+const reach = (trace) => trace.points.slice(1).reduce((n, [x, y], i) => n + Math.max(Math.abs(x - trace.points[i][0]), Math.abs(y - trace.points[i][1])), 0);
+
+test('capacitors sit right against the chips they steady, or in a bank between supply and ground', () => {
+  for (const board of desktops) {
+    const caps = typed(board, 'cap');
+    assert.ok(caps.length >= 20, `plenty of them (${caps.length})`);
+    for (const cap of caps) {
+      const [[near], [far]] = wiresOf(board, cap);
+      assert.ok(far.via || far.chip === cap, 'its far side goes to ground');
+      assert.equal(far.end, null);
+      if (near.end === cap) {
+        assert.ok(['qfp', 'soic'].includes(near.chip.kind) || near.chip.type === 'usb', 'it hangs off a chip, or the USB port\'s supply');
+        assert.ok(reach(near) <= 2, `as close as it goes (${reach(near)} cells)`);
+      } else assert.ok(near.chip === cap && !near.end, 'in a bank: a via at each end');
+    }
+  }
+});
+
+test('crystals sit beside a chip that keeps time, on a pair of its pins, the PCH first', () => {
+  const clocked = ['PCH', 'SoC', 'NIC', 'FPGA', 'DSP', 'GPU', 'MCU', 'PHY', 'CLKGEN', 'HUB', 'RTC', 'CODEC'];
+  let withPch = 0;
+  for (const board of desktops) {
+    const crystals = typed(board, 'crystal');
+    assert.ok(crystals.length >= 1 && crystals.length <= 4, `a few (${crystals.length})`);
+    for (const crystal of crystals) {
+      assert.match(crystal.label, /^Y\d$/);
+      const pair = board.traces.filter((t) => t.end === crystal);
+      assert.equal(pair.length, 2, 'two clock lines');
+      assert.equal(pair[0].chip, pair[1].chip, 'to one chip');
+      assert.ok(clocked.includes(pair[0].chip.label), `${pair[0].chip.label} keeps time`);
+      assert.equal(reach({ points: [pair[0].points[0], pair[1].points[0]] }), 1, 'on neighbouring pins');
+      assert.ok(pair.every((t) => reach(t) <= 2), 'close by');
+      if (pair[0].chip.label === 'PCH') withPch += 1;
+    }
+  }
+  assert.ok(withPch >= desktops.length * 0.75, `the PCH nearly always has one (${withPch} of ${desktops.length})`);
+});
+
+test('status lights sit in rows, each behind its own resistor off a chip', () => {
+  let rows = 0;
+  for (const board of desktops) {
+    const lights = typed(board, 'led');
+    const byChip = new Map();
+    for (const light of lights) {
+      const lead = board.traces.find((t) => t.end === light);
+      assert.equal(lead.chip.type, 'res', 'behind a resistor');
+      assert.equal(lead.chip.light, light);
+      assert.equal(board.traces.find((t) => t.end === lead.chip).chip, light.driver, 'that its chip drives');
+      byChip.set(light.driver, (byChip.get(light.driver) || 0) + 1);
+    }
+    rows += byChip.size;
+    for (const count of byChip.values()) assert.ok(count >= 2, 'never one on its own');
+  }
+  assert.ok(rows >= desktops.length, `a row or more a board (${rows} on ${desktops.length})`);
+});
+
+test('chip names are used once, bar one repeated block, and test points end live lines', () => {
+  let points = 0;
+  for (const board of [...desktops, ...boards]) {
+    const names = new Map();
+    for (const part of board.chips.filter((c) => c.kind !== 'passive')) {
+      assert.ok(part.label, `${part.kind} has a name`);
+      names.set(part.label, (names.get(part.label) || 0) + 1);
+    }
+    const repeated = [...names].filter(([, n]) => n > 1);
+    assert.ok(repeated.length <= 1, `one repeated block at most (${repeated})`);
+    for (const [name] of repeated) assert.ok(['PHY', 'HUB', 'ADC', 'RETIMER'].includes(name), `${name}: boards carry several`);
+    for (const trace of board.traces.filter((t) => t.test)) {
+      points += 1;
+      assert.ok(trace.via && !trace.end && trace.chip.kind !== 'passive', 'on the end of a chip\'s own line');
+    }
+  }
+  assert.ok(points > 0);
+});
+
+test('clocks tick steadily into their chip, and status lights are only ever driven by theirs', () => {
+  for (const board of desktops.slice(0, 4)) {
+    const ambient = makeAmbient(quietOf(board), { cap: 110 });
+    const seen = new Set();
+    const ticks = new Map();
+    for (let t = 0; t < 30 * 20; t += 1) {
+      const landed = ambient.tick(0.05);
+      for (const pulse of ambient.pulses) {
+        if (seen.has(pulse)) continue;
+        seen.add(pulse);
+        const parts = [pulse.trace.chip, pulse.trace.end];
+        if (parts[1] && parts[1].type === 'crystal') {
+          assert.equal(pulse.inward, true, 'from the crystal to the chip');
+          if (!ticks.has(parts[1])) ticks.set(parts[1], []);
+          ticks.get(parts[1]).push(t);
+        }
+        if (parts.some((part) => part && (part.type === 'led' || part.light))) assert.equal(pulse.inward, false, 'from the chip out to its light');
+      }
+      for (const spot of landed) assert.ok(spot.clock ? spot.clock.type === 'crystal' : spot.part || Number.isFinite(spot.x));
+    }
+    assert.equal(ticks.size, typed(board, 'crystal').length, 'every crystal runs');
+    for (const times of ticks.values()) {
+      const beats = [...new Set(times)];
+      const gaps = beats.slice(1).map((v, i) => v - beats[i]);
+      assert.ok(gaps.length > 20 && Math.max(...gaps) - Math.min(...gaps) <= 2, `a fixed rate (${Math.min(...gaps)} to ${Math.max(...gaps)} frames)`);
+    }
+  }
+});
+
+test('the first light of a row stays on; the rest blink when their chip gets data, then go dark', () => {
+  const board = desktops.find((b) => typed(b, 'led').length);
+  const leds = makeLeds(board.chips);
+  const blinker = leds.leds.find((led) => !led.part.steady);
+  const power = leds.leds.find((led) => led.part.steady);
+  assert.equal(blinker.level, 0);
+  assert.ok(power.level > 0.5);
+  leds.poke(blinker.part.driver);
+  assert.equal(blinker.level, 1);
+  leds.tick(0.05);
+  assert.equal(blinker.level, 1, 'held a moment');
+  for (let t = 0; t < 40; t += 1) leds.tick(0.05);
+  assert.equal(blinker.level, 0);
+  assert.ok(power.level > 0.5, 'the power light never goes out');
+  assert.equal(leds.lit().length, leds.leds.filter((led) => led.part.steady).length);
+});
+
+// ---------- The power corner ----------
+
+// Stage 2 (owner request, December 24, 2026): a real board's power section. The current
+// comes in at a connector and runs, one row to a phase, through a transistor, a coil and a
+// can capacitor into the power plane, while a controller switches the transistors in turn.
+const powerOf = (board) => {
+  const of = (type) => board.chips.filter((part) => part.type === type);
+  return { plugs: of('plug'), fets: of('fet'), coils: of('coil'), cans: of('can'), controller: board.chips.find((part) => part.label === 'PWM') };
+};
+
+test('the power corner is a full one on every computer and tablet: connector, rows in the current\'s order, controller', () => {
+  const places = new Set();
+  for (const [cols, rows] of [[192, 95], [137, 63], [154, 73], [82, 111], [118, 75]]) {
+    for (let seed = 1; seed <= 8; seed += 1) {
+      const board = planBoard(cols, rows + 13, 20, seed, { cols, rows });
+      const where = `${cols}x${rows}, seed ${seed}`;
+      const { plugs, fets, coils, cans, controller } = powerOf(board);
+      assert.equal(plugs.length, 1, where);
+      assert.ok(fets.length === 3 || fets.length === 4, `3 or 4 phases (${fets.length}), ${where}`);
+      assert.ok(coils.length === fets.length && cans.length === fets.length, `a full row each, ${where}`);
+      assert.ok(controller && controller.kind === 'qfp', `a controller, ${where}`);
+      const [plug] = plugs;
+      const flow = plug.sides[1].out;
+      const along = ([x, y]) => x * flow[0] + y * flow[1];
+      // At an edge of the window, all of it in view, and not in MKb<3's corner.
+      const edges = [plug.x0, plug.y0, cols - plug.x1, rows - plug.y1];
+      assert.ok(Math.min(...edges) <= 6, `the connector is at an edge (${edges}), ${where}`);
+      for (const part of [plug, ...fets, ...coils, ...cans, controller]) assert.ok(part.x1 <= cols && part.y1 <= rows, `in view, ${where}`);
+      places.add(`${flow} ${plug.x0 > cols / 2} ${plug.y0 > rows / 2}`);
+      const wire = (from, to) => board.traces.find((t) => t.chip === from && t.end === to);
+      for (const fet of fets) {
+        const supply = wire(plug, fet);
+        const switched = board.traces.find((t) => t.chip === fet);
+        const coil = switched.end;
+        const smoothed = board.traces.find((t) => t.chip === coil);
+        const can = smoothed.end;
+        const plane = board.traces.find((t) => t.chip === can);
+        assert.ok(supply && coils.includes(coil) && cans.includes(can) && plane.via, `connector, transistor, coil, capacitor, plane, ${where}`);
+        const gate = wire(controller, fet);
+        assert.ok(gate, `the controller switches it, ${where}`);
+        assert.equal(gate.signal, 'data');
+        assert.equal(gate.next, switched, 'which starts its row');
+        assert.ok(switched.next === smoothed && smoothed.next === plane);
+        for (const line of [supply, switched, smoothed, plane]) assert.equal(line.tone, 'gold');
+        // Straight on down the row, away from the connector.
+        const spots = [supply, switched, smoothed, plane].map((t) => along(t.points[t.points.length - 1]));
+        assert.ok(spots.every((v, i) => i === 0 || v > spots[i - 1]), `in the current's order (${spots}), ${where}`);
+      }
+      assert.equal(board.traces.filter((t) => t.chip === plug && t.via).length, fets.length, 'its ground pins go to ground');
+    }
+  }
+  assert.ok(places.size >= 4, `not always in the same place (${[...places].join('; ')})`);
+});
+
+test('power runs one way down the rows, one phase after the other on a steady beat', () => {
+  for (const board of desktops.slice(0, 4)) {
+    const { fets, controller } = powerOf(board);
+    const quiet = quietOf(board);
+    const ambient = makeAmbient(quiet, { cap: 110 });
+    const seen = new Set();
+    const started = [];
+    const lit = new Set();
+    for (let t = 0; t < 20 * 20; t += 1) {
+      ambient.tick(0.05);
+      for (const pulse of ambient.pulses) {
+        if (seen.has(pulse) || !pulse.power) continue;
+        seen.add(pulse);
+        lit.add(pulse.trace);
+        assert.equal(pulse.inward, false, 'away from the connector and the controller');
+        if (pulse.trace.chip === controller) started.push([t, pulse.trace.phase]);
+      }
+    }
+    assert.equal(lit.size, quiet.filter((trace) => trace.phase !== undefined).length, 'every line of it runs');
+    assert.ok(started.length > 40);
+    assert.ok(started.every(([, phase], i) => i === 0 || phase === (started[i - 1][1] + 1) % fets.length), 'each phase in turn');
+    const gaps = started.slice(1).map(([t], i) => t - started[i][0]);
+    assert.ok(Math.max(...gaps) - Math.min(...gaps) <= 1, `evenly spaced (${Math.min(...gaps)} to ${Math.max(...gaps)} frames)`);
+    // And it carries on from where it was on the next page.
+    const data = JSON.parse(JSON.stringify(ambient.snapshot()));
+    const next = makeAmbient(quiet, { cap: 110 });
+    next.restore(data);
+    assert.deepEqual(next.snapshot(), data);
+    assert.ok(next.pulses.some((pulse) => pulse.power));
+  }
+});
+
+test('a phone gets a small power corner where it fits, never in MKb<3\'s way', () => {
+  let found = 0;
+  for (let seed = 1; seed <= 12; seed += 1) {
+    const board = planBoard(39, 85, 4, seed, { cols: 39, rows: 67 });
+    const { plugs, fets, coils, cans } = powerOf(board);
+    assert.ok(board.chips.some((part) => part.hero), 'MKb<3 comes first');
+    assert.ok(coils.length === fets.length && cans.length === fets.length && plugs.length === (fets.length ? 1 : 0));
+    if (fets.length) found += 1;
+  }
+  assert.ok(found >= 8, `on most (${found} of 12)`);
+  // On its side a phone has room for MKb<3's neighbours to reach the board, and that comes
+  // first: the corner only goes in where no layout without it managed that.
+  let open = 0;
+  for (let seed = 1; seed <= 12; seed += 1) {
+    const board = planBoard(85, 39, 4, seed, { cols: 85, rows: 34 });
+    if (heartIsOpen(board)) open += 1;
+    else assert.ok(board.chips.some((part) => part.hero));
+  }
+  assert.ok(open >= 7, `open on most phones on their side (${open} of 12)`);
+});
+
+// ---------- The connectors on the edge, and what sits by the PCH ----------
+
+// Stage 3 (owner request, December 24, 2026): USB, HDMI and Ethernet on the board's edge,
+// each with what a real one has behind it, and the PCH's BIOS chip, coin cell and reset
+// button.
+const PORT_CHIP = { usb: ['D', 'HUB'], hdmi: ['D', 'GPU'], lan: ['T', 'NIC'] };
+const WINDOWS = [[192, 95], [137, 63], [154, 73], [82, 111], [118, 75]];
+const edgeBoards = WINDOWS.flatMap(([cols, rows]) => Array.from({ length: 6 }, (_, i) => ({ cols, rows, where: `${cols}x${rows}, seed ${i + 1}`, ...planBoard(cols, rows + 13, 20, i + 1, { cols, rows }) })));
+const linesFrom = (board, a, b) => board.traces.filter((t) => t.chip === a && t.end === b);
+const named = (board, label) => board.chips.find((part) => part.label === label);
+
+test('connectors sit in a row on the edge, each wired through the part behind it to the chip that runs it', () => {
+  const edges = new Set();
+  const seen = new Map();
+  for (const board of edgeBoards) {
+    const { where } = board;
+    const ports = board.chips.filter((part) => part.kind === 'port');
+    assert.ok(ports.length >= 1 && ports.length <= 3, `1 to 3 of them (${ports.length}), ${where}`);
+    const top = ports[0].sides[0].out[1] === 1;
+    edges.add(top);
+    for (const port of ports) {
+      seen.set(port.type, (seen.get(port.type) || 0) + 1);
+      assert.equal(top ? port.y0 : port.x0, 0, `flush with the edge they share, ${where}`);
+      assert.ok(port.x1 <= board.cols && port.y1 <= board.rows, `in view, ${where}`);
+      const [letter, name] = PORT_CHIP[port.type];
+      const guard = board.traces.filter((t) => t.chip === port && t.end).map((t) => t.end).find((part) => part.through);
+      assert.ok(guard && guard.label.startsWith(letter), `${port.label} has its ${letter} part, ${where}`);
+      const chip = named(board, name);
+      const outer = linesFrom(board, port, guard);
+      const inner = linesFrom(board, guard, chip);
+      assert.ok([4, 8].includes(outer.length) && inner.length === outer.length, `every line goes through (${outer.length}, ${inner.length}), ${where}`);
+      assert.deepEqual(outer.map((t) => t.lane).sort(), inner.map((t) => t.lane).sort());
+      assert.equal(new Set([...outer, ...inner].map((t) => t.tone)).size, 1, `one colour all the way, ${where}`);
+      // Right behind the port, and the chip behind that.
+      const depth = (part) => (top ? part.y0 : part.x0);
+      assert.ok(depth(port) < depth(guard) && depth(guard) < depth(chip) && depth(chip) <= 30, `in line, close by, ${where}`);
+      // What comes in gets somewhere: the chip reaches others, not through MKb<3.
+      const reached = new Set([chip]);
+      for (const part of reached) {
+        for (const t of board.traces) {
+          if (!isNet(t) || (t.chip !== part && t.end !== part)) continue;
+          const other = t.chip === part ? t.end : t.chip;
+          if (!other.hero && !other.fixed) reached.add(other);
+        }
+      }
+      assert.ok(reached.size > 4, `${name} reaches the board (${reached.size - 1} chips), ${where}`);
+    }
+  }
+  assert.equal(edges.size, 2, 'on the left on some boots, along the top on others');
+  for (const type of Object.keys(PORT_CHIP)) assert.ok(seen.get(type) >= edgeBoards.length * 0.7, `${type} on most (${seen.get(type)} of ${edgeBoards.length})`);
+});
+
+test('data runs straight through the part behind a port, and a picture only goes out', () => {
+  let through = 0;
+  let pictures = 0;
+  for (const board of edgeBoards.filter((_, i) => i % 3 === 0)) {
+    const links = linksOf(board);
+    const traffic = makeTraffic(links, { target: 12 });
+    for (let t = 0; t < 40 * 20; t += 1) traffic.tick(0.05);
+    const lanes = (transfer) => [...transfer.lanes].sort().join();
+    for (const transfer of traffic.log) {
+      if (transfer.from.through) {
+        through += 1;
+        assert.ok(transfer.cause && transfer.cause.to === transfer.from, 'it never starts data of its own');
+        assert.notEqual(transfer.link, transfer.cause.link, 'and never sends it back');
+        assert.equal(transfer.packets, transfer.cause.packets, 'as much as came in');
+        const came = lanes(transfer.cause).split(',');
+        assert.ok(lanes(transfer).split(',').every((lane) => came.includes(lane)), 'on the lines it came in on');
+      }
+      if (transfer.from.type === 'hdmi') assert.fail('nothing comes back from a screen');
+      if (transfer.to.type === 'hdmi') pictures += 1;
+    }
+  }
+  assert.ok(through > 100, `plenty goes through (${through})`);
+  assert.ok(pictures > 10, `pictures go out (${pictures})`);
+});
+
+test('the PCH has its BIOS chip and coin cell, and a reset button stands by an edge', () => {
+  let cells = 0;
+  let buttons = 0;
+  for (const board of edgeBoards) {
+    const { where } = board;
+    const pch = named(board, 'PCH');
+    const bios = named(board, 'BIOS');
+    assert.ok(bios, `a BIOS chip, ${where}`);
+    const nets = board.traces.filter((t) => isNet(t) && (t.chip === bios || t.end === bios));
+    assert.equal(nets.length, 4, `its four lines, ${where}`);
+    assert.ok(nets.every((t) => t.chip === pch && reach(t) <= 14), `straight to the PCH, close by, ${where}`);
+    const cell = named(board, 'CR2032');
+    if (cell) {
+      cells += 1;
+      const [[plus], [minus]] = wiresOf(board, cell);
+      assert.ok(plus.end === pch && plus.tone === 'gold', `it feeds the PCH, ${where}`);
+      assert.ok(minus.via && !minus.end, `and its other side is ground, ${where}`);
+    }
+    const button = named(board, 'RST');
+    if (button) {
+      buttons += 1;
+      const [[line], [ground]] = wiresOf(board, button);
+      assert.ok(line.end === button && line.chip.kind === 'qfp' && line.tone === 'gold', `it resets a chip, ${where}`);
+      assert.ok(ground.via && !ground.end);
+      assert.ok(Math.min(button.x0, button.y0, board.cols - button.x1) <= 7, `within reach of a finger, ${where}`);
+    }
+  }
+  assert.ok(cells >= edgeBoards.length * 0.75, `a coin cell on most (${cells} of ${edgeBoards.length})`);
+  assert.ok(buttons >= edgeBoards.length * 0.7, `a reset button on most (${buttons} of ${edgeBoards.length})`);
+});
+
+test('the coin cell only ever feeds its chip, and the reset line only runs in', () => {
+  let fed = 0;
+  let pressed = 0;
+  for (const board of edgeBoards.filter((_, i) => i % 3 === 0)) {
+    const ambient = makeAmbient(quietOf(board), { cap: 110 });
+    const seen = new Set();
+    for (let t = 0; t < 30 * 20; t += 1) {
+      ambient.tick(0.05);
+      for (const pulse of ambient.pulses) {
+        if (seen.has(pulse)) continue;
+        seen.add(pulse);
+        const { chip, end } = pulse.trace;
+        if (chip.type === 'cell' && end) { fed += 1; assert.equal(pulse.inward, false, 'away from the cell'); }
+        if (end && end.type === 'button') { pressed += 1; assert.equal(pulse.inward, true, 'in to the chip'); }
+      }
+    }
+  }
+  assert.ok(fed > 0 && pressed > 0, `both carry something (${fed}, ${pressed})`);
+});
+
+test('an Ethernet port has a light that stays on and one that blinks with its data', () => {
+  const board = edgeBoards.find((b) => named(b, 'LAN'));
+  const port = named(board, 'LAN');
+  const leds = makeLeds(board.chips);
+  const [link, activity] = port.lamps.map((lamp) => leds.leds.find((led) => led.part === lamp));
+  assert.ok(link.level > 0.5 && activity.level === 0);
+  for (const { part } of [link, activity]) assert.ok(part.x0 >= port.x0 && part.x0 <= port.x1 && part.y0 >= port.y0 && part.y0 <= port.y1, 'in the socket');
+  leds.poke(port);
+  assert.equal(activity.level, 1);
+  for (let t = 0; t < 60; t += 1) leds.tick(0.05);
+  assert.ok(link.level > 0.5 && activity.level === 0);
+});
+
+test('mounting holes go in the corners first', () => {
+  for (const board of edgeBoards) {
+    const near = (x, y) => board.holes.some(([hx, hy]) => Math.abs(hx - x) <= 13 && Math.abs(hy - y) <= 13);
+    const corners = [near(0, 0), near(board.cols, 0), near(0, board.rows), near(board.cols, board.rows)].filter(Boolean).length;
+    assert.ok(corners >= 1, `${corners} corners, ${board.where}`);
+  }
+  const all = edgeBoards.map((board) => [[0, 0], [board.cols, 0], [0, board.rows], [board.cols, board.rows]]
+    .filter(([x, y]) => board.holes.some(([hx, hy]) => Math.abs(hx - x) <= 13 && Math.abs(hy - y) <= 13)).length);
+  assert.ok(all.reduce((n, v) => n + v, 0) / all.length >= 2, `two or more on average (${all})`);
+});
+
+// ---------- MKb<3's rules on every boot ----------
+
+// The rare failures (December 24, 2026): a sweep of many boards on 15 screens found MKb<3
+// wired to passers-by on its left and top, buses that stopped short of the edge, a memory
+// column walled in on narrow windows, and 360 px phones with no MKb<3 at all.
+test('MKb<3\'s left and top go to its own memory and PCH only, and its other buses leave the window', () => {
+  // The last seeds on two of them had a right-side line leave by the top of the board.
+  for (const [cols, rows, ...more] of [[192, 95, 3, 201], [137, 63, 90, 93, 272], [82, 111], [64, 95]]) {
+    for (const seed of [101, 102, 103, 104, 105, 106, 107, 108, ...more]) {
+      const board = planBoard(192, 111, 28, seed, { cols, rows });
+      const where = `${cols}x${rows}, seed ${seed}`;
+      assert.ok(heartIsOpen(board), `open at ${where}`);
+      const hero = board.chips.find((c) => c.hero);
+      const right = [];
+      const bottom = [];
+      for (const trace of board.traces.filter((t) => t.chip === hero || t.end === hero)) {
+        const [pin, other] = trace.chip === hero ? [trace.points[0], trace.end] : [trace.points[trace.points.length - 1], trace.chip];
+        if (pin[0] < hero.x0 || pin[1] < hero.y0) assert.ok(hero.companions.includes(other), `left and top: its own parts only, ${where}`);
+        else (pin[0] > hero.x1 ? right : bottom).push(trace);
+      }
+      // Where each line first touches the window's edge: its own one, not the other.
+      const leaves = (trace) => walk(trace.chip === hero ? trace.points : [...trace.points].reverse()).cells
+        .map((cell) => cell.split(',').map(Number)).find(([x, y]) => x >= cols || y >= rows);
+      for (const line of right) assert.ok((leaves(line) || [0])[0] >= cols, `right: every line leaves there, ${where}`);
+      for (const line of bottom) assert.ok((leaves(line) || [0, 0])[1] >= rows, `bottom: every line leaves there, ${where}`);
+    }
+  }
+});
+
+test('the narrowest phones have MKb<3 too, in its corner', () => {
+  for (const [cols, rows] of [[36, 66], [39, 67], [41, 75]]) {
+    for (let seed = 1; seed <= 8; seed += 1) {
+      const board = planBoard(cols, rows + 14, 4, seed, { cols, rows });
+      const hero = board.chips.find((c) => c.hero);
+      assert.ok(hero, `there at ${cols}x${rows}, seed ${seed}`);
+      assert.ok(cols - hero.x1 <= 13 && rows - hero.y1 <= 13, 'bottom-right');
+    }
+  }
 });
 
 test('MKb<3 has 42% of its dots lit on average, and never more than 48%', () => {
