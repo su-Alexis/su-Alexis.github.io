@@ -75,7 +75,7 @@ test('traces never share a point or a crossing, and never run through a part, po
         const [x, y] = cell.split(',').map(Number);
         for (const c of chips) {
           // The rest are rows of pads: headers, the power connector, two-pad parts.
-          if (!['qfp', 'soic', 'bga'].includes(c.kind) && !['crystal', 'fet', 'coil', 'can'].includes(c.type)) continue;
+          if (!['qfp', 'soic', 'bga', 'port'].includes(c.kind) && !['crystal', 'fet', 'coil', 'can', 'cell', 'button'].includes(c.type)) continue;
           assert.ok(!(x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1), `point ${cell} inside a chip`);
         }
         assert.ok(!copper.has(cell), `point ${cell} inside the pour`);
@@ -433,7 +433,7 @@ test('capacitors sit right against the chips they steady, or in a bank between s
       assert.ok(far.via || far.chip === cap, 'its far side goes to ground');
       assert.equal(far.end, null);
       if (near.end === cap) {
-        assert.ok(['qfp', 'soic'].includes(near.chip.kind), 'it hangs off a chip');
+        assert.ok(['qfp', 'soic'].includes(near.chip.kind) || near.chip.type === 'usb', 'it hangs off a chip, or the USB port\'s supply');
         assert.ok(reach(near) <= 2, `as close as it goes (${reach(near)} cells)`);
       } else assert.ok(near.chip === cap && !near.end, 'in a bank: a via at each end');
     }
@@ -650,14 +650,167 @@ test('a phone gets a small power corner where it fits, never in MKb<3\'s way', (
   assert.ok(open >= 7, `open on most phones on their side (${open} of 12)`);
 });
 
+// ---------- The connectors on the edge, and what sits by the PCH ----------
+
+// Stage 3 (owner request, December 24, 2026): USB, HDMI and Ethernet on the board's edge,
+// each with what a real one has behind it, and the PCH's BIOS chip, coin cell and reset
+// button.
+const PORT_CHIP = { usb: ['D', 'HUB'], hdmi: ['D', 'GPU'], lan: ['T', 'NIC'] };
+const WINDOWS = [[192, 95], [137, 63], [154, 73], [82, 111], [118, 75]];
+const edgeBoards = WINDOWS.flatMap(([cols, rows]) => Array.from({ length: 6 }, (_, i) => ({ cols, rows, where: `${cols}x${rows}, seed ${i + 1}`, ...planBoard(cols, rows + 13, 20, i + 1, { cols, rows }) })));
+const linesFrom = (board, a, b) => board.traces.filter((t) => t.chip === a && t.end === b);
+const named = (board, label) => board.chips.find((part) => part.label === label);
+
+test('connectors sit in a row on the edge, each wired through the part behind it to the chip that runs it', () => {
+  const edges = new Set();
+  const seen = new Map();
+  for (const board of edgeBoards) {
+    const { where } = board;
+    const ports = board.chips.filter((part) => part.kind === 'port');
+    assert.ok(ports.length >= 1 && ports.length <= 3, `1 to 3 of them (${ports.length}), ${where}`);
+    const top = ports[0].sides[0].out[1] === 1;
+    edges.add(top);
+    for (const port of ports) {
+      seen.set(port.type, (seen.get(port.type) || 0) + 1);
+      assert.equal(top ? port.y0 : port.x0, 0, `flush with the edge they share, ${where}`);
+      assert.ok(port.x1 <= board.cols && port.y1 <= board.rows, `in view, ${where}`);
+      const [letter, name] = PORT_CHIP[port.type];
+      const guard = board.traces.filter((t) => t.chip === port && t.end).map((t) => t.end).find((part) => part.through);
+      assert.ok(guard && guard.label.startsWith(letter), `${port.label} has its ${letter} part, ${where}`);
+      const chip = named(board, name);
+      const outer = linesFrom(board, port, guard);
+      const inner = linesFrom(board, guard, chip);
+      assert.ok([4, 8].includes(outer.length) && inner.length === outer.length, `every line goes through (${outer.length}, ${inner.length}), ${where}`);
+      assert.deepEqual(outer.map((t) => t.lane).sort(), inner.map((t) => t.lane).sort());
+      assert.equal(new Set([...outer, ...inner].map((t) => t.tone)).size, 1, `one colour all the way, ${where}`);
+      // Right behind the port, and the chip behind that.
+      const depth = (part) => (top ? part.y0 : part.x0);
+      assert.ok(depth(port) < depth(guard) && depth(guard) < depth(chip) && depth(chip) <= 30, `in line, close by, ${where}`);
+      // What comes in gets somewhere: the chip reaches others, not through MKb<3.
+      const reached = new Set([chip]);
+      for (const part of reached) {
+        for (const t of board.traces) {
+          if (!isNet(t) || (t.chip !== part && t.end !== part)) continue;
+          const other = t.chip === part ? t.end : t.chip;
+          if (!other.hero && !other.fixed) reached.add(other);
+        }
+      }
+      assert.ok(reached.size > 4, `${name} reaches the board (${reached.size - 1} chips), ${where}`);
+    }
+  }
+  assert.equal(edges.size, 2, 'on the left on some boots, along the top on others');
+  for (const type of Object.keys(PORT_CHIP)) assert.ok(seen.get(type) >= edgeBoards.length * 0.7, `${type} on most (${seen.get(type)} of ${edgeBoards.length})`);
+});
+
+test('data runs straight through the part behind a port, and a picture only goes out', () => {
+  let through = 0;
+  let pictures = 0;
+  for (const board of edgeBoards.filter((_, i) => i % 3 === 0)) {
+    const links = linksOf(board);
+    const traffic = makeTraffic(links, { target: 12 });
+    for (let t = 0; t < 40 * 20; t += 1) traffic.tick(0.05);
+    const lanes = (transfer) => [...transfer.lanes].sort().join();
+    for (const transfer of traffic.log) {
+      if (transfer.from.through) {
+        through += 1;
+        assert.ok(transfer.cause && transfer.cause.to === transfer.from, 'it never starts data of its own');
+        assert.notEqual(transfer.link, transfer.cause.link, 'and never sends it back');
+        assert.equal(transfer.packets, transfer.cause.packets, 'as much as came in');
+        const came = lanes(transfer.cause).split(',');
+        assert.ok(lanes(transfer).split(',').every((lane) => came.includes(lane)), 'on the lines it came in on');
+      }
+      if (transfer.from.type === 'hdmi') assert.fail('nothing comes back from a screen');
+      if (transfer.to.type === 'hdmi') pictures += 1;
+    }
+  }
+  assert.ok(through > 100, `plenty goes through (${through})`);
+  assert.ok(pictures > 10, `pictures go out (${pictures})`);
+});
+
+test('the PCH has its BIOS chip and coin cell, and a reset button stands by an edge', () => {
+  let cells = 0;
+  let buttons = 0;
+  for (const board of edgeBoards) {
+    const { where } = board;
+    const pch = named(board, 'PCH');
+    const bios = named(board, 'BIOS');
+    assert.ok(bios, `a BIOS chip, ${where}`);
+    const nets = board.traces.filter((t) => isNet(t) && (t.chip === bios || t.end === bios));
+    assert.equal(nets.length, 4, `its four lines, ${where}`);
+    assert.ok(nets.every((t) => t.chip === pch && reach(t) <= 14), `straight to the PCH, close by, ${where}`);
+    const cell = named(board, 'CR2032');
+    if (cell) {
+      cells += 1;
+      const [[plus], [minus]] = wiresOf(board, cell);
+      assert.ok(plus.end === pch && plus.tone === 'gold', `it feeds the PCH, ${where}`);
+      assert.ok(minus.via && !minus.end, `and its other side is ground, ${where}`);
+    }
+    const button = named(board, 'RST');
+    if (button) {
+      buttons += 1;
+      const [[line], [ground]] = wiresOf(board, button);
+      assert.ok(line.end === button && line.chip.kind === 'qfp' && line.tone === 'gold', `it resets a chip, ${where}`);
+      assert.ok(ground.via && !ground.end);
+      assert.ok(Math.min(button.x0, button.y0, board.cols - button.x1) <= 7, `within reach of a finger, ${where}`);
+    }
+  }
+  assert.ok(cells >= edgeBoards.length * 0.75, `a coin cell on most (${cells} of ${edgeBoards.length})`);
+  assert.ok(buttons >= edgeBoards.length * 0.7, `a reset button on most (${buttons} of ${edgeBoards.length})`);
+});
+
+test('the coin cell only ever feeds its chip, and the reset line only runs in', () => {
+  let fed = 0;
+  let pressed = 0;
+  for (const board of edgeBoards.filter((_, i) => i % 3 === 0)) {
+    const ambient = makeAmbient(quietOf(board), { cap: 110 });
+    const seen = new Set();
+    for (let t = 0; t < 30 * 20; t += 1) {
+      ambient.tick(0.05);
+      for (const pulse of ambient.pulses) {
+        if (seen.has(pulse)) continue;
+        seen.add(pulse);
+        const { chip, end } = pulse.trace;
+        if (chip.type === 'cell' && end) { fed += 1; assert.equal(pulse.inward, false, 'away from the cell'); }
+        if (end && end.type === 'button') { pressed += 1; assert.equal(pulse.inward, true, 'in to the chip'); }
+      }
+    }
+  }
+  assert.ok(fed > 0 && pressed > 0, `both carry something (${fed}, ${pressed})`);
+});
+
+test('an Ethernet port has a light that stays on and one that blinks with its data', () => {
+  const board = edgeBoards.find((b) => named(b, 'LAN'));
+  const port = named(board, 'LAN');
+  const leds = makeLeds(board.chips);
+  const [link, activity] = port.lamps.map((lamp) => leds.leds.find((led) => led.part === lamp));
+  assert.ok(link.level > 0.5 && activity.level === 0);
+  for (const { part } of [link, activity]) assert.ok(part.x0 >= port.x0 && part.x0 <= port.x1 && part.y0 >= port.y0 && part.y0 <= port.y1, 'in the socket');
+  leds.poke(port);
+  assert.equal(activity.level, 1);
+  for (let t = 0; t < 60; t += 1) leds.tick(0.05);
+  assert.ok(link.level > 0.5 && activity.level === 0);
+});
+
+test('mounting holes go in the corners first', () => {
+  for (const board of edgeBoards) {
+    const near = (x, y) => board.holes.some(([hx, hy]) => Math.abs(hx - x) <= 13 && Math.abs(hy - y) <= 13);
+    const corners = [near(0, 0), near(board.cols, 0), near(0, board.rows), near(board.cols, board.rows)].filter(Boolean).length;
+    assert.ok(corners >= 1, `${corners} corners, ${board.where}`);
+  }
+  const all = edgeBoards.map((board) => [[0, 0], [board.cols, 0], [0, board.rows], [board.cols, board.rows]]
+    .filter(([x, y]) => board.holes.some(([hx, hy]) => Math.abs(hx - x) <= 13 && Math.abs(hy - y) <= 13)).length);
+  assert.ok(all.reduce((n, v) => n + v, 0) / all.length >= 2, `two or more on average (${all})`);
+});
+
 // ---------- MKb<3's rules on every boot ----------
 
 // The rare failures (December 24, 2026): a sweep of many boards on 15 screens found MKb<3
 // wired to passers-by on its left and top, buses that stopped short of the edge, a memory
 // column walled in on narrow windows, and 360 px phones with no MKb<3 at all.
 test('MKb<3\'s left and top go to its own memory and PCH only, and its other buses leave the window', () => {
-  for (const [cols, rows] of [[192, 95], [137, 63], [82, 111], [64, 95]]) {
-    for (let seed = 101; seed <= 108; seed += 1) {
+  // The last seeds on two of them had a right-side line leave by the top of the board.
+  for (const [cols, rows, ...more] of [[192, 95, 3, 201], [137, 63, 90, 93, 272], [82, 111], [64, 95]]) {
+    for (const seed of [101, 102, 103, 104, 105, 106, 107, 108, ...more]) {
       const board = planBoard(192, 111, 28, seed, { cols, rows });
       const where = `${cols}x${rows}, seed ${seed}`;
       assert.ok(heartIsOpen(board), `open at ${where}`);
