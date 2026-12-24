@@ -92,3 +92,48 @@ test('VM windows resize from every edge and corner, keeping the opposite edges a
   assert.deepEqual(resizeVm(from, 'nw', -2000, -2000, ...desk), { ...from, x: 0, y: 0, w: 1200, h: 650 });
   assert.deepEqual(resizeVm(from, 'se', 2000, 2000, ...desk), { ...from, w: 1200, h: 660 });
 });
+
+test('VM files past the shared storage limit are refused as a full disk, never dropped later', async () => {
+  const { readVmFiles, writeVmFiles, vmFilesFit } = await import('../site/assets/js/ui/vm-session.js');
+  const { bootGuest, runGuest, saveFile, makeDir, exportFiles, nodeAt } = await import('../site/assets/js/features/guest-engine.js');
+  const { VMS } = await import('../site/assets/js/data/commands.js');
+  const { LIMITS, VM_FILES } = await import('../site/assets/js/core/constants.js');
+  data.clear();
+  // As layers/layer2.js sets a VM up.
+  const boot = (id) => {
+    const guest = bootGuest(VMS.find((vm) => vm.id === id));
+    guest.fits = (files) => vmFilesFit(id, files);
+    return guest;
+  };
+  const keep = (guest) => writeVmFiles(guest.vm.id, exportFiles(guest));
+  const page = 'x'.repeat(VM_FILES.content);
+
+  const red = boot('ubuntu-red');
+  let count = 0;
+  while (saveFile(red, red.home, `note${count}.txt`, page).ok) {
+    count += 1;
+    keep(red);
+    assert.equal(readVmFiles('ubuntu-red').files.length, count, 'every accepted file is in the session');
+  }
+  assert.ok(count >= 4 && count < VM_FILES.files, `stopped by the shared limit, not the file count (${count})`);
+  assert.equal(nodeAt(red, [...red.home, `note${count}.txt`]), null, 'the refused file is not left on the VM');
+  assert.ok(data.get(SESSION_KEYS.vmFiles).length <= LIMITS.storageCodeUnits);
+
+  // Another VM shares what is left, in bytes: letters outside ASCII take more.
+  const blue = boot('ubuntu-blue');
+  assert.equal(saveFile(blue, blue.home, 'plan.txt', 'short').ok, true);
+  keep(blue);
+  assert.equal(saveFile(blue, blue.home, 'plan.txt', '\u20ac'.repeat(VM_FILES.content)).error, 'full');
+  assert.equal(nodeAt(blue, [...blue.home, 'plan.txt']).content, 'short', 'a refused save keeps the file as it was');
+  assert.equal(readVmFiles('ubuntu-blue').files.length, 1);
+
+  // The shell says so, and a folder needs room too.
+  const left = LIMITS.storageBytes - data.get(SESSION_KEYS.vmFiles).length;
+  assert.equal(saveFile(blue, blue.home, 'fill.txt', 'y'.repeat(left - 40)).ok, true);
+  keep(blue);
+  assert.match(runGuest(blue, `cp /etc/hostname ${'n'.repeat(60)}`).lines[0].text, /No space left on device/);
+  assert.equal(makeDir(blue, blue.home, 'd'.repeat(60)).error, 'full');
+  // Making a file smaller always works.
+  assert.equal(saveFile(red, red.home, 'note0.txt', 'short').ok, true);
+  data.clear();
+});

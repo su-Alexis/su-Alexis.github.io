@@ -39,7 +39,7 @@ import { matchesPuzzle } from '../features/puzzles.js';
 import { PUZZLES } from '../data/puzzles.js';
 import { createVmWindow, createFirmware } from '../ui/windows-ui.js';
 import { mountWinbowsDesktop, mountParrotDesktop, mountUbuntuDesktop, mountUbuntuServer, mountSerialConsole, shutdownScreen } from '../ui/guest-desktop.js';
-import { readVms, writeVms, readVmFiles, writeVmFiles } from '../ui/vm-session.js';
+import { readVms, writeVms, readVmFiles, writeVmFiles, vmFilesFit } from '../ui/vm-session.js';
 import { observe } from '../features/mission-engine.js';
 import { missionFlags, addMissionFlags, unlockGuests, scenarioFlags, addEvidence, setFixture } from '../ui/lab-progress.js';
 import { stateOf as scenarioStateOf } from '../features/scenario.js';
@@ -146,6 +146,8 @@ function buildConsole(vm, saved, resumed) {
   guest.scenario = scenarioFlags;
   // The files and folders made on this VM earlier this session (its disk, in effect).
   importFiles(guest, readVmFiles(vm.id));
+  // Saving asks first whether the session has room for it, counting every VM's files.
+  guest.fits = (files) => vmFilesFit(vm.id, files);
   const startFiles = new Map(exportFiles(guest).files);
   const logEl = el('div', { className: 'vm-log', attrs: { role: 'log', 'aria-live': 'polite', 'aria-label': `${vm.id} console output` } });
   const promptEl = el('span', { className: 'vm-prompt' });

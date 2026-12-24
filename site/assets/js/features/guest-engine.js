@@ -16,7 +16,7 @@
 // Output lines are { kind: 'out' | 'err' | 'ok', text } and are rendered as text only.
 
 import { parseCommand } from '../utils/validate.js';
-import { VM_FILES } from '../core/constants.js';
+import { LIMITS, VM_FILES } from '../core/constants.js';
 // The lab network's commands (owner-written, October 11, 2026): each takes (guest, args)
 // and answers only from the lab map (data/lab-network.js).
 import { ping, nmap, curl, ssh, nslookup } from './fake-network.js';
@@ -155,6 +155,14 @@ export function showPath(guest, segments) {
   return `/${joined}`;
 }
 
+// The same path as an argument in a command's echo: quoted when it holds a space, so the
+// line shown is one that works when typed (~ stays outside the quotes, as bash needs).
+function argPath(guest, segments) {
+  const path = showPath(guest, segments);
+  if (!path.includes(' ')) return path;
+  return path.startsWith('~/') ? `~/"${path.slice(2)}"` : `"${path}"`;
+}
+
 export function promptFor(guest) {
   if (guest.vim) return ':';
   if (guest.winbows) return `PS ${showPath(guest, guest.cwd)}>`;
@@ -211,10 +219,14 @@ const lines = (text) => text.split('\n').map(out);
 // Each shell maps command names to handlers (args, guest) -> { lines, echo? }. echo is the
 // canonical form shown and kept in the VM's history; when absent, args are not kept.
 
+// These three read their first argument only, so a second one is refused, not ignored.
+const PS_EXTRA = 'A positional parameter cannot be found that accepts the second argument.';
+
 function list(guest, args) {
+  if (args.length > 1) return { lines: [err(guest.winbows ? `Get-ChildItem: ${PS_EXTRA}` : 'ls: (simulated) give one folder, with no options')], echo: null, failed: true };
   const target = args.length ? resolve(guest, args[0]) : guest.tree.get(guest.key(guest.cwd));
   if (!target) return { lines: [err(guest.winbows ? 'Get-ChildItem: Cannot find path because it does not exist.' : 'ls: cannot access: No such file or directory')] };
-  const echoPath = args.length ? ` ${showPath(guest, target.path)}` : '';
+  const echoPath = args.length ? ` ${argPath(guest, target.path)}` : '';
   if (!target.dir) return { lines: [out(nameOf(target))], echo: `${guest.winbows ? 'dir' : 'ls'}${echoPath}` };
   const kids = children(guest, target);
   if (guest.winbows) {
@@ -228,6 +240,7 @@ function list(guest, args) {
 }
 
 function changeDir(guest, args) {
+  if (args.length > 1) return { lines: [err(guest.winbows ? `Set-Location: ${PS_EXTRA}` : 'bash: cd: too many arguments')], echo: null, failed: true };
   if (!args.length) {
     if (guest.winbows) return { lines: [], echo: 'cd' };
     guest.cwd = [...guest.home];
@@ -238,15 +251,16 @@ function changeDir(guest, args) {
     return { lines: [err(guest.winbows ? 'Set-Location: Cannot find path because it does not exist.' : 'bash: cd: No such file or directory')] };
   }
   guest.cwd = [...target.path];
-  return { lines: [], echo: `cd ${showPath(guest, target.path)}` };
+  return { lines: [], echo: `cd ${argPath(guest, target.path)}` };
 }
 
 function read(guest, args) {
+  if (args.length > 1) return { lines: [err(guest.winbows ? `Get-Content: ${PS_EXTRA}` : 'cat: (simulated) give one file, with no options')], echo: null, failed: true };
   if (!args.length) return { lines: [err(guest.winbows ? 'Get-Content: a path is required.' : 'cat: a file name is required')] };
   const target = resolve(guest, args[0]);
   if (!target) return { lines: [err(guest.winbows ? 'Get-Content: Cannot find path because it does not exist.' : 'cat: No such file or directory')] };
   if (target.dir) return { lines: [err(guest.winbows ? 'Get-Content: the path is a directory.' : 'cat: Is a directory')] };
-  return { lines: lines(fileText(guest, target)), echo: `${guest.winbows ? 'type' : 'cat'} ${showPath(guest, target.path)}`, read: guest.key(target.path) };
+  return { lines: lines(fileText(guest, target)), echo: `${guest.winbows ? 'type' : 'cat'} ${argPath(guest, target.path)}`, read: guest.key(target.path) };
 }
 
 // A file's text as it reads now. A scenario machine's fixture shows its current state, and
@@ -274,16 +288,7 @@ function grep(guest, args) {
   const flags = new Set();
   let rest = [...args];
   while (rest.length && GREP_FLAGS.includes(rest[0])) flags.add(rest.shift());
-  // A quoted pattern may hold spaces: "Invalid user" arrives as two words.
-  let pattern = rest.shift();
-  if (pattern && /^["']/.test(pattern)) {
-    const quote = pattern[0];
-    const closed = (text) => text.length > 1 && text.endsWith(quote);
-    let joined = pattern;
-    while (!closed(joined) && rest.length) joined += ` ${rest.shift()}`;
-    if (!closed(joined)) return { lines: usage, echo: null, failed: true };
-    pattern = joined.slice(1, -1);
-  }
+  const pattern = rest.shift(); // quotes are already read (shellWords)
   if (!pattern || rest.length !== 1 || pattern.length > 64 || !/^[\x20-\x7e]+$/.test(pattern)) return { lines: usage, echo: null, failed: true };
   const target = resolve(guest, rest[0]);
   if (!target) return { lines: [err('grep: No such file or directory')], echo: null, failed: true };
@@ -295,8 +300,8 @@ function grep(guest, args) {
   const picked = all.map((line, i) => [i + 1, line]).filter(([, line]) => hit(line) !== flags.has('-v'));
   // Kept only when the pattern is the file's own text (see above); quoted if it has spaces.
   const kept = fold(text).includes(fold(pattern));
-  const shownPattern = /[ "'\\]/.test(pattern) ? `"${pattern.replace(/["\\]/g, '\\$&')}"` : pattern;
-  const echo = kept ? `grep${[...flags].sort().map((flag) => ` ${flag}`).join('')} ${shownPattern} ${showPath(guest, target.path)}` : null;
+  const shownPattern = /[ "'\\|<>;&]/.test(pattern) ? `"${pattern.replace(/["\\]/g, '\\$&')}"` : pattern;
+  const echo = kept ? `grep${[...flags].sort().map((flag) => ` ${flag}`).join('')} ${shownPattern} ${argPath(guest, target.path)}` : null;
   // grep exits 1 when nothing matched: a failed command, with no output.
   if (flags.has('-c')) return { lines: [out(String(picked.length))], echo, failed: picked.length === 0, ...(picked.length ? { read: guest.key(target.path) } : {}) };
   if (!picked.length) return { lines: [], echo, failed: true };
@@ -325,7 +330,7 @@ function tail(guest, args) {
   if (target.dir) return { lines: [err('tail: error reading: Is a directory')], echo: null, failed: true };
   return {
     lines: lines(fileText(guest, target)).slice(-count),
-    echo: `tail${explicit ? ` -n ${count}` : ''} ${showPath(guest, target.path)}`,
+    echo: `tail${explicit ? ` -n ${count}` : ''} ${argPath(guest, target.path)}`,
     read: guest.key(target.path),
   };
 }
@@ -340,7 +345,7 @@ function cp(guest, args) {
   if (source.dir) return { lines: [err('cp: -r not specified; omitting directory')], echo: null, failed: true };
   const dest = destination(guest, args[1], nameOf(source));
   if (!dest) return { lines: [err('cp: cannot create regular file: No such file or directory')], echo: null, failed: true };
-  const echo = `cp ${showPath(guest, source.path)} ${showPath(guest, [...dest.parent, dest.name])}`;
+  const echo = `cp ${argPath(guest, source.path)} ${argPath(guest, [...dest.parent, dest.name])}`;
   // Onto a scenario fixture (restoring web01's status.txt from its backup): root only, and
   // only a known version of that file (features/scenario.js stateForText).
   const fixture = fixtureAt(guest.vm.id, guest.key([...dest.parent, dest.name]));
@@ -372,14 +377,7 @@ function sed(guest, args) {
   const rest = [...args];
   if (rest[0] !== '-i') return { lines: [err("sed: (simulated) this lab's sed only edits files in place: sed -i 's/old/new/' <file>")], echo: null, failed: true };
   rest.shift();
-  let expr = rest.shift();
-  if (expr && /^["']/.test(expr)) {
-    const quote = expr[0];
-    const closed = (text) => text.length > 1 && text.endsWith(quote);
-    while (!closed(expr) && rest.length) expr += ` ${rest.shift()}`;
-    if (!closed(expr)) return usage;
-    expr = expr.slice(1, -1);
-  }
+  const expr = rest.shift(); // quotes are already read (shellWords)
   const match = typeof expr === 'string' && expr.length <= 128 && /^[\x20-\x7e]+$/.test(expr) ? /^s\/([^/]+)\/([^/]*)\/(g?)$/.exec(expr) : null;
   if (!match || rest.length !== 1) return usage;
   const [, from, to, global] = match;
@@ -392,7 +390,7 @@ function sed(guest, args) {
   if (fixture) {
     // Nothing matched: sed changes nothing and says nothing.
     if (after === before) return isRoot(guest) ? { lines: [], echo: null } : { lines: [err(SED_DENIED)], echo: null, failed: true, reason: 'not-root' };
-    const echo = stateForText(fixture, after) !== null ? `sed -i 's/${from}/${to}/${global}' ${showPath(guest, target.path)}` : null;
+    const echo = stateForText(fixture, after) !== null ? `sed -i 's/${from}/${to}/${global}' ${argPath(guest, target.path)}` : null;
     return writeFixture(guest, fixture, after, echo, 'sed', {}, SED_DENIED);
   }
   if (!canWrite(guest, target.path.slice(0, -1))) {
@@ -491,7 +489,7 @@ function curlSave(guest, args) {
   const remote = url.replace(/^[a-z]+:\/\//i, '').split('/').slice(1).pop() || '';
   if (!named && !remote) return { ...fetched, lines: [err('curl: Remote file name has no length!')], echo: null, failed: true, contact: undefined };
   const dest = destination(guest, named ? file : remote, remote || 'index.html');
-  const echo = fetched.echo.replace(/^curl/, named && dest ? `curl -o ${showPath(guest, [...dest.parent, dest.name])}` : 'curl -O');
+  const echo = fetched.echo.replace(/^curl/, named && dest ? `curl -o ${argPath(guest, [...dest.parent, dest.name])}` : 'curl -O');
   if (!dest) return { ...fetched, lines: [err('curl: (23) Failure writing output to destination')], echo: null, failed: true };
   const body = fetched.lines.filter((line) => line.kind === 'out').map((line) => line.text).join('\n');
   const fixture = fixtureAt(guest.vm.id, guest.key([...dest.parent, dest.name]));
@@ -545,6 +543,10 @@ export function canWrite(guest, segments) {
   return inside(home) || (!guest.winbows && inside(['tmp']));
 }
 
+// Whether the session still has room for this VM's files, which share one bounded record
+// with every other VM's (guest.fits, set by layers/layer2.js). Always, when nothing asks.
+const fits = (guest) => typeof guest.fits !== 'function' || guest.fits(exportFiles(guest));
+
 const madeCount = (guest, dir) => [...guest.tree.values()].filter((node) => node.made && node.dir === dir).length;
 
 // Makes a folder in the folder at parent. Returns { ok: true, node } or { ok: false,
@@ -560,6 +562,10 @@ export function makeDir(guest, parent, name) {
   if (madeCount(guest, true) >= VM_FILES.dirs) return { ok: false, error: 'full' };
   const node = { path, dir: true, made: true };
   guest.tree.set(guest.key(path), node);
+  if (!fits(guest)) {
+    guest.tree.delete(guest.key(path));
+    return { ok: false, error: 'full' };
+  }
   return { ok: true, node };
 }
 
@@ -583,6 +589,13 @@ export function saveFile(guest, parent, name, text) {
   // On Winbows the name keeps the case it was first saved with.
   const node = { path: existing ? existing.path : [...parent, name], dir: false, content: cleanText(text), made: true };
   guest.tree.set(key, node);
+  // No room for it in the session: put back what was there, so nothing on screen is
+  // something the next page would not have.
+  if (!fits(guest)) {
+    if (existing) guest.tree.set(key, existing);
+    else guest.tree.delete(key);
+    return { ok: false, error: 'full' };
+  }
   return { ok: true, node };
 }
 
@@ -612,12 +625,17 @@ export function importFiles(guest, stored) {
 
 // mkdir (bash, ash, PowerShell's mkdir and md): one folder, by name or path.
 function mkdir(guest, args) {
-  if (args.length !== 1) return { lines: [err(guest.winbows ? 'mkdir: a folder name is required.' : 'mkdir: missing operand')], echo: args.length ? null : 'mkdir', failed: true };
+  if (args.length > 1) return { lines: [err(guest.winbows ? `New-Item: ${PS_EXTRA}` : 'mkdir: (simulated) make one folder at a time')], echo: null, failed: true };
+  if (!args.length) return { lines: [err(guest.winbows ? 'mkdir: a folder name is required.' : 'mkdir: missing operand')], echo: 'mkdir', failed: true };
   // The last part is the new folder; anything before it must already be a folder.
   const raw = args[0].replace(guest.winbows ? /[\\/]+$/ : /\/+$/, '');
   const cut = Math.max(raw.lastIndexOf('/'), guest.winbows ? raw.lastIndexOf('\\') : -1);
   const leaf = raw.slice(cut + 1);
-  const parentNode = cut === -1 ? guest.tree.get(guest.key(guest.cwd)) : resolve(guest, raw.slice(0, cut) || '/');
+  // C:\Name: the folder before it is the drive's root, C:\. A bare C: would mean the
+  // folder the shell is in.
+  const before = raw.slice(0, cut) || '/';
+  const parentPath = guest.winbows && /^[cC]:$/.test(before) ? `${before}\\` : before;
+  const parentNode = cut === -1 ? guest.tree.get(guest.key(guest.cwd)) : resolve(guest, parentPath);
   if (!leaf || !parentNode || !parentNode.dir) return { lines: [err(guest.winbows ? 'New-Item: Could not find a part of the path.' : 'mkdir: cannot create directory: No such file or directory')], echo: null, failed: true };
   const made = makeDir(guest, parentNode.path, leaf);
   if (!made.ok) {
@@ -629,9 +647,9 @@ function mkdir(guest, args) {
       missing: guest.winbows ? 'New-Item: Could not find a part of the path.' : 'mkdir: cannot create directory: No such file or directory',
     }[made.error];
     // A bad name is never repeated or kept.
-    return { lines: [err(message)], echo: made.error === 'name' ? null : `mkdir ${showPath(guest, made.node ? made.node.path : [...parentNode.path, leaf])}`, failed: true, ...(made.error === 'denied' ? { reason: 'permission' } : {}) };
+    return { lines: [err(message)], echo: made.error === 'name' ? null : `mkdir ${argPath(guest, made.node ? made.node.path : [...parentNode.path, leaf])}`, failed: true, ...(made.error === 'denied' ? { reason: 'permission' } : {}) };
   }
-  const shown = showPath(guest, made.node.path);
+  const shown = argPath(guest, made.node.path);
   if (!guest.winbows) return { lines: [], echo: `mkdir ${shown}`, changed: true };
   const now = new Date();
   const stamp = `${String(now.getMonth() + 1).padStart(2, ' ')}/${String(now.getDate()).padStart(2, '0')}/${now.getFullYear()}  ${String(((now.getHours() + 11) % 12) + 1).padStart(2, ' ')}:${String(now.getMinutes()).padStart(2, '0')} ${now.getHours() < 12 ? 'AM' : 'PM'}`;
@@ -1008,7 +1026,8 @@ function sudo(args, g) {
   if (!args.length) return { lines: [out('usage: sudo <command>')], echo: 'sudo' };
   g.asRoot = true;
   try {
-    const inner = runOne(g, args.join(' '));
+    // The words are already read: joining them again would lose their quotes.
+    const inner = args[0] === '?' ? runOne(g, '?') : runWords(g, args[0].toLowerCase(), args.slice(1));
     // The inner command's result (run as root) is sudo's; runOne gives it sudo's echo.
     return { lines: inner.lines, echo: inner.echo === null ? null : `sudo ${inner.echo}`, failed: inner.failed, clear: inner.clear, ...(inner.changed ? { changed: true } : {}), ...(inner.results && inner.results.length ? { result: inner.results[0] } : {}) };
   } finally {
@@ -1366,10 +1385,10 @@ function stopProcess(args, name = 'stop-process') {
 }
 
 // The parse error Winbows PowerShell 5.1 gives for &&, which only PowerShell 7 knows.
-// The column is a number; the typed line itself is not repeated.
-function ampersandError(raw) {
+// at: where in the line it is. The typed line itself is not repeated.
+function ampersandError(at) {
   return [
-    err(`At line:1 char:${raw.indexOf('&&') + 1}`),
+    err(`At line:1 char:${at + 1}`),
     err("The token '&&' is not a valid statement separator in this version."),
     err('    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException'),
     err('    + FullyQualifiedErrorId : InvalidEndOfLine'),
@@ -1488,62 +1507,120 @@ export function runGuest(guest, raw) {
     if (answer === '' || answer === 'y' || answer === 'yes') return { lines: upgradeRun(guest), echo: answer || '', clear: false };
     return { lines: [out('Abort.')], echo: ['n', 'no'].includes(answer) ? answer : null, clear: false };
   }
-  // Winbows PowerShell 5.1: && is a parse error (nothing runs); ; runs each command in
-  // turn whether or not the one before it worked.
-  if (typeof raw === 'string' && guest.winbows && raw.includes('&&')) {
-    return { lines: ampersandError(raw), echo: null, clear: false };
+  const parts = typeof raw === 'string' ? splitChain(guest, raw) : [];
+  if (parts.length < 2) return runOne(guest, raw);
+  const refuse = (text) => ({ lines: [err(text)], echo: null, clear: false });
+  if (guest.winbows) {
+    // Winbows PowerShell 5.1: && is a parse error (nothing runs).
+    const amp = parts.find((part) => part.op === '&&');
+    if (amp) return { lines: ampersandError(amp.at), echo: null, clear: false };
+    const commands = parts.filter((part) => part.text);
+    return commands.length > 4 ? refuse('Too many commands on one line.') : runChain(guest, commands);
   }
-  if (typeof raw === 'string' && guest.winbows && raw.includes(';')) {
-    const parts = raw.split(';').map((part) => part.trim()).filter(Boolean);
-    if (parts.length > 4) return { lines: [err('Too many commands on one line.')], echo: null, clear: false };
-    const lines = [];
-    const echoes = [];
-    const results = [];
-    let event = null;
-    let changed = false;
-    for (const part of parts) {
-      const result = runOne(guest, part);
-      lines.push(...result.lines);
-      echoes.push(result.echo);
-      results.push(...(result.results || []));
-      // One command that changed the files is enough: layer2.js saves them only when told.
-      if (result.changed) changed = true;
-      // A blue screen ends the line there; nothing after it runs.
-      if (result.event === 'crash') {
-        event = 'crash';
-        break;
-      }
-      if (result.event) event = result.event;
-    }
-    const echo = echoes.length && echoes.every((value) => typeof value === 'string' && value) ? echoes.join('; ') : null;
-    return { lines, echo, clear: false, results, ...(event ? { event } : {}), ...(changed ? { changed: true } : {}) };
+  // bash: a ; may end the line, but nothing may be missing between two separators.
+  if (parts.at(-1).op === ';' && !parts.at(-1).text) parts.pop();
+  const gap = parts.findIndex((part) => !part.text);
+  if (gap !== -1 || parts.length > 4) {
+    const near = (gap !== -1 && parts[gap + 1]) || parts.at(-1);
+    return refuse(`bash: syntax error near unexpected token \`${near.op || ';'}'`);
   }
-  // cmd1 && cmd2: each runs only if the one before it worked, as in bash.
-  if (typeof raw === 'string' && raw.includes('&&') && !guest.winbows) {
-    const parts = raw.split('&&').map((part) => part.trim());
-    if (parts.length > 4 || parts.some((part) => !part)) {
-      return { lines: [err("bash: syntax error near unexpected token `&&'")], echo: null, clear: false };
-    }
-    const lines = [];
-    const echoes = [];
-    const results = [];
-    let changed = false;
-    for (const part of parts) {
-      const result = runOne(guest, part);
-      lines.push(...result.lines);
-      echoes.push(result.echo);
-      results.push(...(result.results || []));
-      if (result.changed) changed = true; // as in the ; chain above
-      // A question (apt without -y) stops the chain until it is answered.
-      if (result.failed || guest.confirm) break;
-    }
-    const echo = echoes.every((value) => typeof value === 'string' && value) ? echoes.join(' && ') : null;
-    return { lines, echo, clear: false, results, ...(changed ? { changed: true } : {}) };
-  }
-  return runOne(guest, raw);
+  return runChain(guest, parts);
 }
 
-// One command (no && chain). failed: true when the command did not work. results: the
+// ---------- One line, as the shell reads it ----------
+// parseCommand (utils/validate.js) is shared with the home page's shells: it checks the
+// line and splits it at spaces, quotes and all. A VM's shell also reads quotes, so
+// "my notes" is one argument, and separators: a; b and (bash) a && b. Pipes and
+// redirection are not simulated: such a line is refused, never half run.
+
+// Splits a line at ; and && outside quotes: [{ text, op, at }], op being the separator
+// before the part ('' for the first) and at its place in the line.
+function splitChain(guest, raw) {
+  const parts = [{ text: '', op: '', at: 0 }];
+  let quote = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const char = raw[i];
+    const op = quote ? '' : char === ';' ? ';' : raw.startsWith('&&', i) ? '&&' : '';
+    if (op) {
+      parts.push({ text: '', op, at: i });
+      i += op.length - 1;
+      continue;
+    }
+    if (quote) {
+      if (escapes(guest, quote, raw, i)) parts.at(-1).text += raw[i++];
+      else if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    parts.at(-1).text += raw[i];
+  }
+  return parts.map((part) => ({ ...part, text: part.text.trim() }));
+}
+
+// \" and \\ inside double quotes, in bash. PowerShell's backslash is just a character
+// (its paths are full of them).
+const escapes = (guest, quote, text, i) => !guest.winbows && quote === '"' && text[i] === '\\' && (text[i + 1] === '"' || text[i + 1] === '\\');
+
+// The arguments in a command's text, without their quotes: { words }, or { problem } for a
+// quote left open (the quote) or a pipe or redirection ('|').
+function shellWords(guest, text) {
+  const words = [];
+  let word = null; // null between words, so "" still counts as one
+  let quote = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quote) {
+      if (escapes(guest, quote, text, i)) word += text[++i];
+      else if (char === quote) quote = '';
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      word = word || '';
+    } else if (char === ' ') {
+      if (word !== null) words.push(word);
+      word = null;
+    } else if ('|<>'.includes(char)) return { problem: '|' };
+    else word = (word || '') + char;
+  }
+  if (quote) return { problem: quote };
+  if (word !== null) words.push(word);
+  return { words };
+}
+
+// Runs the parts of a chain. After && a part runs only if the one before it worked, as in
+// bash; after ; it always does. The echo holds the parts that ran.
+function runChain(guest, parts) {
+  let lines = [];
+  const results = [];
+  let echo = '';
+  let kept = true;
+  let failed = false;
+  let clear = false;
+  let changed = false;
+  let event = null;
+  for (const part of parts) {
+    if (part.op === '&&' && failed) continue;
+    const result = runOne(guest, part.text);
+    failed = Boolean(result.failed);
+    // A cleared screen takes the lines before it along.
+    if (result.clear) {
+      clear = true;
+      lines = [];
+    }
+    lines.push(...result.lines);
+    results.push(...(result.results || []));
+    if (typeof result.echo === 'string' && result.echo) echo += `${echo ? (part.op === '&&' ? ' && ' : '; ') : ''}${result.echo}`;
+    else kept = false;
+    // One command that changed the files is enough: layer2.js saves them only when told.
+    if (result.changed) changed = true;
+    if (result.event) event = result.event;
+    // A blue screen ends the line there, a question (apt without -y) holds it until it is
+    // answered, and vim has the keyboard.
+    if (event === 'crash' || guest.confirm || guest.vim) break;
+  }
+  // failed: how the last command that ran went, as $? would say.
+  return { lines, echo: kept && echo ? echo : null, clear, failed, results, ...(event ? { event } : {}), ...(changed ? { changed: true } : {}) };
+}
+
+// One command (no chain). failed: true when the command did not work. results: the
 // mission result of each command that ran (one here; a chain collects them), none when
 // nothing ran (an unknown command, --help, a line that could not be read).
 // Winbows tools with their own /? text (the real usage), instead of the lab's help entry.
@@ -1560,7 +1637,19 @@ function runOne(guest, raw) {
     if (parsed.reason === 'empty') return { lines: [], echo: '', clear: false };
     return { lines: [err(guest.winbows ? 'The input could not be read.' : 'bash: the input could not be read')], echo: null, clear: false, failed: true };
   }
-  const { name, args } = parsed.value;
+  const { name } = parsed.value;
+  const { words, problem } = shellWords(guest, raw.replace(/^ +/, '').slice(name.length));
+  if (problem || words.some((word) => word.length > LIMITS.commandArgLength)) {
+    const text = !problem ? (guest.winbows ? 'The input could not be read.' : 'bash: the input could not be read')
+      : problem === '|' ? (guest.winbows ? '(simulated) This console has no pipes or redirection.' : 'bash: (simulated) pipes and redirection do not work in this lab; cp and curl -o write files')
+        : guest.winbows ? `The string is missing the terminator: ${problem}.` : `bash: unexpected EOF while looking for matching \`${problem}'`;
+    return { lines: [err(text)], echo: null, clear: false, failed: true };
+  }
+  return runWords(guest, name, words);
+}
+
+// A command whose words are read: its name (lower case) and its arguments, without quotes.
+function runWords(guest, name, args) {
   const table = guest.winbows ? POWERSHELL : BASH;
   const notFound = guest.image.shell === 'ash' ? '-ash: not found' : signedIn(guest) ? '-sh: not found' : 'bash: command not found';
   // A mission's own command (lab-restore), on the seats its forms name.
