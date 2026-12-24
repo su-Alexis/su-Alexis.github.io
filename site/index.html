@@ -281,7 +281,7 @@
                   <p class="tool-name">Network Stack Reset <code class="tool-file">net-reset-reboot.bat</code></p>
                   <p>A full TCP/IP, IPv6, Winsock and WinHTTP proxy reset for when Windows networking is truly broken. It saves your network settings first, and a verify mode checks the result after the reboot. <a class="read-more" href="projects/network-stack-reset/">Read more…</a></p>
                   <ul class="area-list">
-                    <li>Saves netsh config, the Winsock provider list and hand-set IPv4 DNS servers, then restores the DNS servers</li>
+                    <li>Saves netsh config, the Winsock provider list, and static IP, route and DNS settings, then puts the static ones back</li>
                     <li>Tests gateway, internet and DNS before the reset; a verify mode repeats them after the reboot</li>
                     <li>Refuses to run over Remote Desktop unless forced, since it would cut the session</li>
                   </ul>
@@ -294,7 +294,7 @@
                   <p class="tool-name">Network Refresh <code class="tool-file">net-reset-lite.bat</code></p>
                   <p>The lighter sibling: clears the DNS, NetBIOS, ARP and route caches and renews DHCP leases without a reboot, then checks whether it worked. <a class="read-more" href="projects/network-refresh/">Read more…</a></p>
                   <ul class="area-list">
-                    <li>Checks with Test-Connection and Resolve-DnsName, since ipconfig, nslookup and ping can report false success</li>
+                    <li>Checks with Test-Connection and Resolve-DnsName, since ipconfig, nslookup and ping can report false success; where ping is blocked, it tries TCP and asks Windows too</li>
                     <li>Optional adapter restart touches physical adapters only and leaves VMware and Hyper-V adapters alone</li>
                     <li>Rejects unknown options and escapes quotes when elevating; returns exit codes other scripts can use when it is started as administrator</li>
                   </ul>

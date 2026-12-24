@@ -233,9 +233,9 @@
                 <h3 class="project-subhead">Highlights</h3>
                 <ul class="area-list">
                   <li>Resets TCP/IP, IPv6, Winsock and the WinHTTP proxy in one run</li>
-                  <li>Backs up netsh config, Winsock providers and hand-set IPv4 DNS first</li>
+                  <li>Backs up netsh config, Winsock providers and static IP, route and DNS settings first, then puts the static ones back</li>
                   <li>Tests gateway, internet and DNS before; a verify mode repeats them after the reboot</li>
-                  <li>Dry run and verify modes alongside the full reset</li>
+                  <li>Dry run, verify and restore modes alongside the full reset</li>
                   <li>Refuses to run over Remote Desktop unless forced</li>
                 </ul>
                 <p><a class="read-more" href="network-stack-reset/">Read more…</a></p>
@@ -261,7 +261,7 @@
                 <ul class="area-list">
                   <li>Clears DNS, NetBIOS, ARP and route caches and renews DHCP</li>
                   <li>Before/after table: gateway, internet, DNS, adapters, failed DHCP</li>
-                  <li>Tests with Test-Connection and Resolve-DnsName, not ping alone</li>
+                  <li>Tests with Test-Connection and Resolve-DnsName, and tries TCP where ping is blocked</li>
                   <li>Optional adapter restart touches physical adapters only</li>
                   <li>Points to the full reset if the network is still down</li>
                 </ul>
