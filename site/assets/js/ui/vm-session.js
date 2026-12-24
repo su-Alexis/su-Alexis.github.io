@@ -8,7 +8,7 @@
 // The record is versioned and rebuilt field by field: only known guest ids, each once, and
 // window numbers clamped to finite bounds (they only ever set left/top/width/height).
 
-import { sessionStore, readJson, writeJson, removeKey } from '../core/storage.js';
+import { sessionStore, readJson, writeJson, removeKey, jsonFits } from '../core/storage.js';
 import { SESSION_KEYS, VM_SESSION_VERSION, VM_WINDOW, VM_LOG, VM_FILES } from '../core/constants.js';
 import { VM_IDS } from '../data/commands.js';
 import { isPlainObject, ownField, hasControlChars } from '../utils/validate.js';
@@ -109,14 +109,27 @@ export function readVmFiles(id) {
   return IDS.includes(id) ? readAllFiles()[id] || { dirs: [], files: [] } : { dirs: [], files: [] };
 }
 
-export function writeVmFiles(id, files) {
-  if (!IDS.includes(id)) return;
+// The record with one VM's files replaced by these.
+function withFiles(id, files) {
   const all = readAllFiles();
   const clean = cleanFiles(files);
   if (clean.dirs.length || clean.files.length) all[id] = clean;
   else delete all[id];
-  if (Object.keys(all).length) writeJson(sessionStore(), SESSION_KEYS.vmFiles, { v: VM_FILES.version, vms: all });
+  return { v: VM_FILES.version, vms: all };
+}
+
+export function writeVmFiles(id, files) {
+  if (!IDS.includes(id)) return;
+  const record = withFiles(id, files);
+  if (Object.keys(record.vms).length) writeJson(sessionStore(), SESSION_KEYS.vmFiles, record);
   else removeKey(sessionStore(), SESSION_KEYS.vmFiles);
+}
+
+// Whether the record would still be small enough to store with one VM's files replaced by
+// these. All VMs share it, so one full VM leaves less for the rest. The engine asks before
+// it saves (guest.fits) and says the disk is full, because writeJson only returns false.
+export function vmFilesFit(id, files) {
+  return jsonFits(withFiles(id, files));
 }
 
 // Powers a guest off away from the lab ("vm stop <guest>" on another page).

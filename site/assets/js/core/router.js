@@ -62,6 +62,14 @@ export function isPlainClick(event) {
   return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
+// Where a page that just came in is scrolled to. Coming back to an entry: where the
+// visitor left it, even when its address names a section. Otherwise the section, or the top.
+// saved: the entry's scroll, or null when it has none. sectionTop: null without a section.
+export function landingScroll({ push, saved, sectionTop }) {
+  if (!push && saved !== null) return saved;
+  return sectionTop === null ? 0 : sectionTop;
+}
+
 let router = null;
 
 // Asks the running router to go to a page (the shell's cd, open and vm). Returns false
@@ -109,6 +117,9 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
     // Older browsers restore scroll themselves.
   }
   window.history.replaceState({ rwa: 1, page, scroll: Math.round(window.scrollY) }, '');
+  // The tab icon stays in <head> while the address changes, and browsers ask for it again:
+  // a relative address would then point into the new page's folder. Made absolute once.
+  for (const icon of document.querySelectorAll('link[rel~="icon"]')) icon.setAttribute('href', icon.href);
 
   function fetchPage(id) {
     if (cache.has(id)) return cache.get(id);
@@ -194,7 +205,7 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
     return log ? document.importNode(log, true) : null;
   }
 
-  async function go(id, hash, { push = true, scroll = 0 } = {}) {
+  async function go(id, hash, { push = true, scroll = null } = {}) {
     if (busy) {
       queued = { id, hash, push, scroll };
       return;
@@ -229,7 +240,8 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
       const update = () => {
         if (push) {
           window.history.replaceState({ ...(window.history.state || {}), rwa: 1, page: from, scroll: oldScroll }, '');
-          window.history.pushState({ rwa: 1, page: id, scroll: 0 }, '', target);
+          // An address with a section has no position of its own until keepScroll records one.
+          window.history.pushState({ rwa: 1, page: id, scroll: HASH.test(hash) ? null : 0 }, '', target);
         }
         onLeave(from);
         log = swap(next);
@@ -240,7 +252,8 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
         // arrives hidden and at the top, so it keeps the classes until its slide ends.
         if (!hold) html.classList.remove('boot-run', 'page-boot');
         const anchor = HASH.test(hash) ? document.getElementById(hash.slice(1)) : null;
-        const top = anchor ? Math.max(0, Math.round(window.scrollY + anchor.getBoundingClientRect().top - 16)) : (push ? 0 : scroll);
+        const sectionTop = anchor ? Math.max(0, Math.round(window.scrollY + anchor.getBoundingClientRect().top - 16)) : null;
+        const top = landingScroll({ push, saved: scroll, sectionTop });
         window.scrollTo({ top, behavior: 'instant' });
         // The slide lines the old picture up with where it was scrolled (layer1.css).
         const newScroll = Math.round(window.scrollY);
@@ -326,7 +339,7 @@ export function startRouter({ page, onArrive = () => {}, onLeave = () => {}, pre
       return;
     }
     if (id === current) return;
-    const saved = event.state && Number.isInteger(event.state.scroll) ? Math.min(Math.max(event.state.scroll, 0), 1000000) : 0;
+    const saved = event.state && Number.isInteger(event.state.scroll) ? Math.min(Math.max(event.state.scroll, 0), 1000000) : null;
     go(id, window.location.hash, { push: false, scroll: saved });
   });
 

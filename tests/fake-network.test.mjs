@@ -49,3 +49,18 @@ test('unknown hosts are never repeated, and output streams', () => {
   }
   assert.ok(runGuest(p, 'ping web01').lines.every((line) => line.ms > 0));
 });
+
+test('nmap: only a host that showed up is a scanned target (a mission step)', () => {
+  const target = (guest, line) => runGuest(guest, line).results[0].target;
+  const alone = boot('parrot01', (id) => id === 'parrot01');
+  const off = runGuest(alone, 'nmap -sV web01');
+  assert.match(texts(off), /\(0 hosts up\)/);
+  assert.equal(off.failed, false, 'real nmap exits 0 here too');
+  assert.equal(off.results[0].target, 'parrot01', 'nothing but the seat itself');
+  assert.equal(target(boot('parrot01'), 'nmap -sV web01'), 'web01');
+  // A firewall that drops this seat hides the host, until -Pn looks anyway.
+  const dropped = boot('parrot01');
+  dropped.scenario = () => ['s-web01-deny-parrot01-on'];
+  assert.equal(target(dropped, 'nmap web01'), 'parrot01');
+  assert.equal(target(dropped, 'nmap -Pn web01'), 'web01');
+});

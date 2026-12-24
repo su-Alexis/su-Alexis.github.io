@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execute, complete } from '../site/assets/js/features/command-engine.js';
 import { COMMANDS, MODULES } from '../site/assets/js/data/commands.js';
-import { LIMITS } from '../site/assets/js/core/constants.js';
+import { LIMITS, SHELL_IDS } from '../site/assets/js/core/constants.js';
 
 const texts = (result) => result.lines.map((l) => l.text).join('\n');
 
@@ -272,4 +272,33 @@ test('background lists and switches only the known backgrounds', async () => {
   assert.match(texts(execute('help')), /background \[name\]/);
   assert.equal(complete('ba'), 'background ');
   assert.equal(complete('background bub'), 'background bubbles');
+});
+
+test('ps and kill know every shell the console can open', () => {
+  const processes = SHELL_IDS.map((tty, i) => ({ pid: 1201 + i, user: 'visitor', name: 'bash', cmd: '-bash', tty, cpu: 0, mem: 0 }));
+  const all = execute('ps aux', { processes, shell: 'tty1' }).lines.map((line) => line.text).join('\n');
+  for (const tty of SHELL_IDS) assert.match(all, new RegExp(` ${tty} `), tty);
+  const last = SHELL_IDS.length + 1200;
+  const killed = execute(`kill -9 ${last}`, { processes });
+  assert.deepEqual(killed.action, { type: 'kill', signal: 'KILL', pids: [last] });
+  assert.equal(killed.echo, `kill -9 ${last}`);
+});
+
+test('cd and kill keep nothing that was only typed', async () => {
+  const { resolvePath } = await import('../site/assets/js/features/command-engine.js');
+  for (const typed of ['hunter2/..', '../hunter2/../projects', '~/hunter2/..', '/home/visitor/hunter2/..', 'projects/hunter2/..']) {
+    assert.equal(resolvePath('~', typed), null, typed);
+    const result = execute(`cd ${typed}`, { page: 'home' });
+    assert.equal(result.valid, false, typed);
+    assert.equal(result.echo, null, typed);
+  }
+  assert.equal(resolvePath('~', 'projects/debloat/..'), '~/projects', 'steps that exist still work');
+  assert.equal(resolvePath('~/projects/debloat', '../../projects/wingg/../..'), '~');
+  const processes = [{ pid: 1201, user: 'visitor', name: 'bash', cmd: '-bash', tty: 'tty1', cpu: 0, mem: 0 }];
+  for (const typed of ['kill 5551234', 'kill -9 1201 5551234', 'kill -s TERM 5551234']) {
+    const result = execute(typed, { processes });
+    assert.equal(result.echo, 'kill (arguments not kept)', typed);
+    assert.doesNotMatch(result.lines.map((line) => line.text).join('\n'), /5551234/, typed);
+  }
+  assert.deepEqual(execute('kill -9 1201 5551234', { processes }).action.pids, [1201], 'the known one still gets it');
 });

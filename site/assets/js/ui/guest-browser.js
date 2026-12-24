@@ -14,8 +14,8 @@
 // pages check a password against its digest (data/puzzles.js deviceLogins) and never keep
 // or show it; a successful sign-in lasts until the browser window closes.
 //
-// Timers and intervals go through the desktop's lifecycle (later/every), so powering the
-// VM off clears them.
+// Timers go through the desktop's lifecycle (later), so powering the VM off clears them.
+// The camera clock's interval is the browser's own: it ends once its window is closed.
 
 import { el } from '../utils/dom.js';
 import { PAGES, HOME_PAGE } from '../data/lab-web.js';
@@ -49,7 +49,7 @@ const button = (className, text, label) => el('button', { className, text, attrs
 
 // platform: the desktop it runs on (winbows, ubuntu, parrot): Firecat follows each
 // one's real look (css/layer2.css, .br-on-<platform>).
-export function createBrowser({ flavor, platform = 'winbows', home = HOME_PAGE, running = () => true, later, every, reducedMotion = false, onTitle = () => {}, onLastTabClosed = () => {} }) {
+export function createBrowser({ flavor, platform = 'winbows', home = HOME_PAGE, running = () => true, later, reducedMotion = false, onTitle = () => {}, onLastTabClosed = () => {} }) {
   const words = FLAVORS[flavor] || FLAVORS.firecat;
   const edge = flavor === 'exploredge';
   const signedIn = new Set(); // device pages signed in to, until the window closes
@@ -477,7 +477,14 @@ export function createBrowser({ flavor, platform = 'winbows', home = HOME_PAGE, 
     const two = (n) => String(n).padStart(2, '0');
     return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
   }
-  every(() => {
+  // Not the desktop's interval: that one would run, and hold on to this whole browser,
+  // until the VM powers off, once for every window opened and closed. A minimized window
+  // is still in the page, so its clock keeps going.
+  const clock = window.setInterval(() => {
+    if (!node.isConnected) {
+      window.clearInterval(clock);
+      return;
+    }
     for (const time of view.querySelectorAll('.wp-cam-time')) time.textContent = stamp();
   }, 1000);
 

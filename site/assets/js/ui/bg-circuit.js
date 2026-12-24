@@ -2249,9 +2249,13 @@ export function startCircuit({ still = false, resume = false } = {}) {
       // pageswap is the moment the slide's picture is taken; pagehide is the fallback
       // where it never fires (no transition), so it does not overwrite a pageswap save.
       let saved = false;
-      window.addEventListener('pageswap', () => { saved = true; savePulses(); });
-      window.addEventListener('pagehide', () => { if (!saved) savePulses(); });
-      window.addEventListener('pageshow', () => { saved = false; });
+      // One signal ends all three when the background stops (view.stop): a listener left
+      // on window would keep this whole board in memory, one more for every switch.
+      const watch = new AbortController();
+      const { signal } = watch;
+      window.addEventListener('pageswap', () => { saved = true; savePulses(); }, { signal });
+      window.addEventListener('pagehide', () => { if (!saved) savePulses(); }, { signal });
+      window.addEventListener('pageshow', () => { saved = false; }, { signal });
 
       // Any part of the trace in the window, not just its ends (a long line crossing the
       // view with both ends off it used to be counted out, so it hardly ever lit).
@@ -2284,6 +2288,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
             if (!firstPending) {
               firstPending = true;
               window.requestAnimationFrame(() => window.setTimeout(() => {
+                if (signal.aborted) return; // switched away before the first layout
                 build();
                 redraw(); // a still (reduced motion) board has no loop to draw it
               }, 0));
@@ -2297,6 +2302,10 @@ export function startCircuit({ still = false, resume = false } = {}) {
             build();
             redraw(); // a still (reduced motion) board has no loop to draw it
           }, 250);
+        },
+        stop() {
+          window.clearTimeout(rebuild);
+          watch.abort();
         },
         step(dt) {
           // Data between parts (makeTraffic): each part it reaches lights up, and soon

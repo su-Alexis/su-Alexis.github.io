@@ -220,7 +220,7 @@ export function nmap(guest, args) {
   const selected = (port) => ranges.some(([start, end]) => port >= start && port <= end);
   const text = ['Starting Nmap (simulated lab)'];
   if (!flags.has('-sn')) text.push(`Scanning ${scanned} TCP ports per host.`);
-  // A scan of one named host acts on it (the mission result's target).
+  // A scan of one named host acts on it (the mission result's target), if it is up.
   const single = target.includes('/') ? null : scan.hosts[0];
   // Powered-off machines do not show up at all. A machine whose firewall drops us answers
   // no probe, so it looks down too, unless -Pn skips host discovery: then every port is
@@ -259,7 +259,9 @@ export function nmap(guest, args) {
   text.push(`Nmap done: ${scan.count} IP address${scan.count === 1 ? '' : 'es'} (${scan.hosts.length} host${scan.hosts.length === 1 ? '' : 's'} up) scanned (simulated)`);
   const portsEcho = selection ? ` -p ${selection.map(([a, b]) => a === b ? a : `${a}-${b}`).join(',')}` : '';
   const done = success(text, `nmap${[...flags].sort().map((flag) => ` ${flag}`).join('')}${portsEcho} ${scan.echo}`);
-  return single ? { ...done, target: single.id } : done;
+  // Only a host that showed up was scanned: a powered-off one, or one whose firewall hides
+  // it, earns no mission step (the output says 0 hosts up).
+  return single && scan.hosts.includes(single) ? { ...done, target: single.id } : done;
 }
 
 // HTTP bodies are authored fixtures, not VM files. Unknown paths return a

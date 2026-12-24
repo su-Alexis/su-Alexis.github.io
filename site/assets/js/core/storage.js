@@ -43,17 +43,26 @@ export function readJson(store, key) {
   return parsed.ok ? parsed.value : undefined;
 }
 
-// Writes only when the serialized value is within the doctrine's size limits.
-export function writeJson(store, key, value) {
-  if (!store || !isAppKey(key)) return false;
+// The value as stored, or null when it is not within the doctrine's size limits.
+function boundedText(value) {
   let raw;
   try {
     raw = JSON.stringify(value);
   } catch {
-    return false;
+    return null;
   }
-  if (typeof raw !== 'string' || raw.length > LIMITS.storageCodeUnits) return false;
-  if (new TextEncoder().encode(raw).length > LIMITS.storageBytes) return false;
+  if (typeof raw !== 'string' || raw.length > LIMITS.storageCodeUnits) return null;
+  return new TextEncoder().encode(raw).length > LIMITS.storageBytes ? null : raw;
+}
+
+// Whether writeJson would accept the value's size.
+export const jsonFits = (value) => boundedText(value) !== null;
+
+// Writes only when the serialized value is within the doctrine's size limits.
+export function writeJson(store, key, value) {
+  if (!store || !isAppKey(key)) return false;
+  const raw = boundedText(value);
+  if (raw === null) return false;
   try {
     store.setItem(key, raw);
     return true;

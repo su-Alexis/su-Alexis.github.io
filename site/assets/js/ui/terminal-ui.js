@@ -596,6 +596,8 @@ export function mountTerminal(primaryRoot) {
         if (proc.target === 'tty1') {
           // The login shell died: getty logs the visitor in again on a fresh tty1.
           if (isRoot) setRoot(false);
+          // What ran in it goes with it: btop has the keyboard, and would keep it.
+          if (btop && btop.shellId === 'tty1') btop.quit();
           const primary = shells.get('tty1');
           if (primary) primary.relogin();
         } else {
@@ -681,7 +683,8 @@ export function mountTerminal(primaryRoot) {
   // vm start loads the workstation layer through the fixed loader (doctrine section 6),
   // then boots the guest into a VM window. A failed load leaves the page as it was.
   // The VMs live on the lab page: "vm start" elsewhere remembers the guest and goes there.
-  // Away from the lab every running VM is suspended (ui/vm-session.js keeps them).
+  // Away from the lab every running VM is suspended (ui/vm-session.js keeps them) and
+  // layer2 is null: only a mounted lab has it.
   let layer2 = null;
 
   function startVm(guest, from) {
@@ -706,10 +709,10 @@ export function mountTerminal(primaryRoot) {
     if (page !== 'lab' || !stage) return;
     loadLayer('workstation')
       .then((module) => {
-        layer2 = module;
         // The visitor left while it loaded: its stage is gone, and starting a guest from
         // another page would navigate back to the lab (startVm).
         if (page !== 'lab' || !stage.isConnected) return;
+        layer2 = module;
         const primary = shells.get('tty1');
         // The library, dock and window buttons run fixed 'vm ...' lines in tty1, so the shell
         // shows the same lines as typing them (the engine validates them like typed input).
@@ -1719,6 +1722,11 @@ export function mountTerminal(primaryRoot) {
       metrics,
       // The login shell was killed: start a fresh session on this tty.
       relogin() {
+        // A password prompt dies with the session, and so does the line being typed: once
+        // the prompt is a normal one again, a half-typed password would show.
+        if (pendingSudo) endPassword();
+        input.value = '';
+        updateMirror();
         output.replaceChildren();
         if (log && log.isConnected) log.remove();
         shellState.transcript = [];
@@ -2021,6 +2029,9 @@ export function mountTerminal(primaryRoot) {
   function leave() {
     if (page === 'lab') hypervisorWork('hypervisord --suspend --vms running', 30, 3.6);
     if (page === 'lab' && layer2 && typeof layer2.unmountLab === 'function') layer2.unmountLab();
+    // Away from the lab the session record knows the VMs (vm list, vm stop), not the layer,
+    // whose windows are gone. arrive() mounts it again.
+    layer2 = null;
   }
 
   return {

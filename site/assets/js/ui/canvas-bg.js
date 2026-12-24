@@ -8,7 +8,8 @@
 // time (capped, so a long pause never makes things jump). It pauses while the tab is
 // hidden and tears itself down on pagehide.
 //
-// A scene is (context) => ({ resize(width, height), step(dt, time), draw(fade) }).
+// A scene is (context) => ({ resize(width, height), step(dt, time), draw(fade), stop() }).
+// stop is only for a scene with listeners or timers of its own (bg-circuit.js).
 // still: draw once per resize, never animate (reduced motion). resume: start at full
 // strength instead of fading in (the visitor is arriving on a new page mid-effect).
 
@@ -59,6 +60,7 @@ export function startCanvas({ className, frameMs = 33, still = false, resume = f
     window.removeEventListener('resize', resize);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pagehide', stop);
+    if (view.stop) view.stop();
     canvas.remove();
   }
 

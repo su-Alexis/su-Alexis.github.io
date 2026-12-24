@@ -52,7 +52,8 @@ const button = (className, text, label) => el('button', { className, text, attrs
 
 // guest: the VM (features/guest-engine.js bootGuest). flavor: notepad, gnome or pluma.
 // onTitle(text): the window title changed. onFilesChanged(): the VM's files changed.
-export function createEditor({ guest, flavor = 'notepad', onTitle = () => {}, onFilesChanged = () => {} }) {
+// onSaved(path): the visitor saved this document, changed or not.
+export function createEditor({ guest, flavor = 'notepad', onTitle = () => {}, onFilesChanged = () => {}, onSaved = () => {} }) {
   const words = FLAVORS[flavor] || FLAVORS.notepad;
   const problems = guest.winbows ? PROBLEMS.winbows : PROBLEMS.linux;
   const documents = nodeAt(guest, [...guest.home, 'Documents']);
@@ -156,7 +157,8 @@ export function createEditor({ guest, flavor = 'notepad', onTitle = () => {}, on
       fileDialog('save');
       return;
     }
-    write(file.path.slice(0, -1), nameOf(file));
+    const problem = write(file.path.slice(0, -1), nameOf(file));
+    if (problem) ask(problems[problem], [['OK', () => {}]]);
   }
   // Returns the problem key, or null when it saved.
   function write(parent, fileName) {
@@ -167,6 +169,7 @@ export function createEditor({ guest, flavor = 'notepad', onTitle = () => {}, on
     if (text.value !== saved) text.value = saved;
     refresh();
     onFilesChanged();
+    onSaved(file.path.join('/'));
     return null;
   }
 
@@ -314,7 +317,11 @@ export function createEditor({ guest, flavor = 'notepad', onTitle = () => {}, on
     const cancel = button('ed-button', 'Cancel');
     cancel.addEventListener('click', close);
     field.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') confirm();
+      if (event.key !== 'Enter') return;
+      // Saving moves the keyboard to the document while the key is still being handled:
+      // without this, Enter would also add an empty line there.
+      event.preventDefault();
+      confirm();
     });
     field.addEventListener('input', () => {
       replace = false;
