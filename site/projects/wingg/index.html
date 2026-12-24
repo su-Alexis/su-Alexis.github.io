@@ -116,13 +116,14 @@
               <div class="area">
                 <h2>Key Features</h2>
                 <ul class="area-list">
-                  <li>Debloat from a named list of 40 app patterns, removing both per-user and provisioned packages and skipping anything that is part of Windows</li>
+                  <li>Debloat from a named list of 35 app patterns, removing both per-user and provisioned packages and skipping anything that is part of Windows</li>
                   <li>Surveys what else is installed against two keep lists (97 entries) and reports anything it does not recognise instead of removing it; Xbox and Game Pass, codecs, accessibility tools, the Store and Edge (WebView2) stay</li>
                   <li>Privacy and telemetry: Recall and Windows AI, Copilot, Cortana, activity history, error reporting and Edge telemetry turned off</li>
                   <li>Gaming and performance: GPU priority, MMCSS and GameDVR tuning, CPU unparking, Nagle-related changes, Ultimate Performance power plan</li>
                   <li>Security hardening: SMBv1 and guest auth, LLMNR, mDNS and NetBIOS-NS, WDigest off, LSA protection on, PowerShell v2 engine removed, AutoRun and legacy remote access disabled</li>
-                  <li>Network: hosts blocklist, Cloudflare DNS (encrypted over HTTPS on Windows 11), network stack reset</li>
-                  <li>Safety: restore point first, hosts file backed up and swapped in only after verification</li>
+                  <li>Network: hosts blocklist, Cloudflare DNS (encrypted over HTTPS on Windows 11) unless you set DNS by hand or the PC is joined to a domain, and a network stack reset that saves static IP addresses, routes and DNS servers first and puts them back</li>
+                  <li>Starts with a double-click: Start-WindowsGG.cmd opens the script beside it with the execution policy bypassed for that one run and leaves the PC&#x27;s own policy alone; the script asks for administrator rights itself</li>
+                  <li>Safety: restore point first, and the run stops without one unless you type yes; hosts file backed up and swapped in only after verification</li>
                 </ul>
               </div>
               <div class="area">
@@ -138,6 +139,7 @@
             </div>
             <ul class="link-list">
               <li><a href="https://github.com/su-Alexis/winGG10-11" target="_blank" rel="noopener noreferrer">View repository</a></li>
+              <li><a href="https://github.com/su-Alexis/winGG10-11/releases/latest" target="_blank" rel="noopener noreferrer">Latest release</a></li>
               <li><a href="../">All projects</a></li>
             </ul>
           </div>
@@ -146,7 +148,8 @@
           <div class="module-bar"><span>module // notes</span><span class="module-state"><span class="status-dot" aria-hidden="true"></span>online</span></div>
           <div class="module-body">
             <h2 id="notes-heading">Notes</h2>
-            <p>Windows Defender used to flag the script as a trojan. That false positive stopped on October 21, 2026, after two small edits to the embedded cleanup tool; which one mattered is not known, so a later change could bring it back. It has been validated across 13 runs in a VMware guest, not yet on real hardware, and it makes substantial, persistent changes, so it is meant for a freshly reformatted machine: it sets DNS to Cloudflare, its network reset clears a static IP address or WinHTTP proxy you set by hand, and with Secure Boot on, LSA protection is locked in UEFI, so undoing it takes more than a registry change. It succeeds the archived Windows 10/11 Debloat &amp; Optimize.</p>
+            <p>To run it, put the script and Start-WindowsGG.cmd from the latest release in the same folder, double-click Start-WindowsGG.cmd and accept the administrator prompt. The release names the script winGG10-11.ps1, because GitHub does not allow an &amp; in a download&#x27;s name. A fresh Windows 11 PC refuses PowerShell scripts, which is why the launcher is there. Windows may still warn about downloaded files, so check their SHA256 against the release first.</p>
+            <p>Windows Defender used to flag the script as a trojan. That false positive stopped on October 21, 2026, after two small edits to the embedded cleanup tool; which one mattered is not known, so a later change could bring it back. It was validated across 13 runs in a VMware guest, and the December 2026 version has completed a full run there too; it has not been run on real hardware yet. It makes substantial, persistent changes, so it is meant for a freshly reformatted machine: its network reset clears a WinHTTP proxy, and with Secure Boot on, LSA protection is locked in UEFI, so undoing it takes more than a registry change. The reset puts a static IP address back and checks it, but whether it is still there after the reboot has not been tested on Windows 11, so write yours down first. The screenshots show an earlier version. It succeeds the archived Windows 10/11 Debloat &amp; Optimize.</p>
           </div>
         </section>
         <section class="module module-wide boot-step step-3" id="module-screenshots" aria-labelledby="screenshots-heading">

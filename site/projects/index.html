@@ -128,8 +128,8 @@
                   <li>58 steps through one harness that reports OK, PARTIAL or ERROR, times each step and prints a run summary</li>
                   <li>Security hardening: SMBv1 and guest auth, LLMNR/mDNS/NetBIOS-NS, WDigest off, LSA protection, PowerShell v2 removed</li>
                   <li>Removes only the apps it names; Xbox and Game Pass, codecs, accessibility tools and Edge (WebView2) stay</li>
-                  <li>Restore point and hosts file backup first; anything it does not recognise is reported, not removed</li>
-                  <li>Self-elevates, and hands itself to Windows PowerShell 5.1 when started from PowerShell 7</li>
+                  <li>Stops without a restore point unless you type yes, and backs up the hosts file; anything it does not recognise is reported, not removed</li>
+                  <li>Starts with a double-click on a fresh PC, self-elevates, and hands itself to Windows PowerShell 5.1 when started from PowerShell 7</li>
                 </ul>
                 <p><a class="read-more" href="wingg/">Read more…</a></p>
                 <ul class="link-list">
