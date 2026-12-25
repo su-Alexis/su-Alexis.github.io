@@ -95,6 +95,7 @@ assets/js/ui/bg-starfield.js
 assets/js/ui/bg-spheres.js
 assets/js/ui/bg-circuit.js
 assets/js/ui/circuit-layout.js
+assets/js/ui/circuit-parts.js
 assets/js/ui/screensaver.js
 assets/js/data/puzzles.js
 assets/js/features/puzzles.js

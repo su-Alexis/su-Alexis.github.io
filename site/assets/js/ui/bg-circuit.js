@@ -3,7 +3,8 @@
 // default" brings it back; ui/backgrounds.js starts and stops it, ui/canvas-bg.js runs
 // the loop.
 //
-// ui/circuit-layout.js lays the board out, with how it is done and the rules it keeps.
+// ui/circuit-layout.js lays the board out, with how it is done and the rules it keeps, from
+// the parts in ui/circuit-parts.js.
 // The board is planned for the whole screen and drawn once onto an offscreen canvas, so
 // each frame only copies it and draws the pulses, and resizing the window shows more or
 // less of the same board. Data flows between parts over their nets as chains of cause and
@@ -17,10 +18,8 @@ import { el } from '../utils/dom.js';
 import { startCanvas } from './canvas-bg.js';
 import { sessionStore, readJson, writeJson } from '../core/storage.js';
 import { SESSION_KEYS } from '../core/constants.js';
-import {
-  CELL, COLORS, SIGNAL, COPPER, INPUT_PARTS, PLATE, rand, add, scale, dot, shuffle,
-  isLogic, isNet, allPins, planBoard, outline,
-} from './circuit-layout.js';
+import { COLORS, SIGNAL, COPPER, INPUT_PARTS, PLATE, planBoard } from './circuit-layout.js';
+import { CELL, rand, add, scale, dot, shuffle, isLogic, isNet, allPins, outline } from './circuit-parts.js';
 
 // (planBoard is the only thing with a seed: what moves on the board is new every time.)
 const random = Math.random;
@@ -110,7 +109,8 @@ function heroFlow(trace) {
 // ('press'). The voltage regulators ('power' too) take their supply in, then run on to
 // their output; the line that senses it has its direction set by the layout (`flow`).
 // null: the ordinary rules.
-const OUTWARD = new Set(['drive', 'power']);
+// 'beat' runs out as well, on a steady tick of its own: a management chip's one slow light.
+const OUTWARD = new Set(['drive', 'power', 'beat']);
 const wayOf = (trace) => {
   const flow = lineFlow(trace);
   return flow ? (OUTWARD.has(flow) && !trace.supply ? 'out' : 'in') : null;
@@ -248,6 +248,10 @@ export function makeLights(parts, { visible = () => true } = {}) {
 // for tests; it uses no DOM.
 const LED_HOLD = 0.18; // seconds at full strength
 const LED_FADE = 0.45; // seconds from there to dark
+// A server's management chip blinks its light for as long as it is well (managementChip in
+// circuit-layout.js): on for 42% of every beat, the fade out included.
+const HEARTBEAT = 2.4; // seconds
+const BEAT_HOLD = HEARTBEAT * 0.42 - LED_FADE / 2;
 export function makeLeds(parts) {
   const leds = parts.flatMap((part) => part.lamps || [part]).filter((part) => part.type === 'led').map((part) => ({ part, hold: 0, level: part.steady ? 0.7 : 0 }));
   return {
@@ -261,14 +265,32 @@ export function makeLeds(parts) {
     // A signal or data reached this part: its light, or the lights it drives, blink.
     poke(part) {
       for (const led of leds) {
-        if (led.part !== part && led.part.driver !== part) continue;
+        const { beats, driver } = led.part;
+        if (led.part !== part && (beats || driver !== part)) continue;
         led.level = 1;
-        led.hold = LED_HOLD;
+        led.hold = beats ? BEAT_HOLD : LED_HOLD;
       }
     },
     // The lit ones, for drawing: [x, y, level, colour].
     lit() {
       return leds.filter((led) => led.level > 0.02).map(({ part, level }) => [((part.x0 + part.x1) / 2) * CELL, ((part.y0 + part.y1) / 2) * CELL, level, COLORS[part.hue]]);
+    },
+  };
+}
+
+// The display on a desktop's board that shows how far it has got with starting up (codeDisplay
+// in circuit-layout.js): a new code each time word of one lands on it, these being ones real
+// boards show, in the order they come up. It then stays at the last, the answer (owner's rule).
+// `booting`: false for a board that has been on for a while, or that must keep still.
+const CODES = ['19', '2B', '4F', '92', 'A2', '42'];
+export function makeCodes(parts, { booting = false } = {}) {
+  const display = parts.find((part) => part.type === 'digits') || null;
+  let at = booting ? 0 : CODES.length - 1;
+  return {
+    display,
+    code: () => CODES[at],
+    poke(part) {
+      if (part === display && at < CODES.length - 1) at += 1;
     },
   };
 }
@@ -972,6 +994,110 @@ function drawSeries(b, part) {
   b.fill();
 }
 
+// An antenna in the board's own copper (makeAntenna in circuit-parts.js). `ink` gives the
+// colour for a point this share of the way along the ribbon, 0 at the feed.
+function strokeAntenna(b, { ribbon: [folds, feed] }, ink, wide) {
+  const long = folds.slice(1).reduce((n, [x, y], i) => n + Math.abs(x - folds[i][0]) + Math.abs(y - folds[i][1]), 0);
+  b.save();
+  b.lineCap = 'square';
+  b.lineWidth = wide;
+  let along = 0;
+  for (const line of [feed, folds]) {
+    for (let i = 1; i < line.length; i += 1) {
+      const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
+      b.strokeStyle = ink(along / long);
+      b.beginPath();
+      b.moveTo(ax * CELL, ay * CELL);
+      b.lineTo(bx * CELL, by * CELL);
+      b.stroke();
+      if (line === folds) along += Math.abs(bx - ax) + Math.abs(by - ay);
+    }
+  }
+  b.restore();
+}
+
+// The plug for an antenna's cable: a square of plastic, a gold ring to snap onto and a pin.
+function drawCoax(b, part) {
+  const [x, y, w, h] = outline(part);
+  b.fillStyle = `rgba(${INK.board}, 1)`;
+  b.fillRect(x, y, w, h);
+  b.strokeStyle = `rgba(${INK.path}, 0.7)`;
+  b.lineWidth = 1.2;
+  b.strokeRect(x, y, w, h);
+  drawPads(b, part, part.sides[0]);
+  b.strokeStyle = `rgba(${INK.gold}, 0.7)`;
+  b.lineWidth = 2;
+  b.beginPath();
+  b.arc(x + w / 2, y + h / 2, 6.5, 0, Math.PI * 2);
+  b.stroke();
+  b.fillStyle = `rgba(${INK.gold}, 0.8)`;
+  b.beginPath();
+  b.arc(x + w / 2, y + h / 2, 1.8, 0, Math.PI * 2);
+  b.fill();
+}
+
+// The pads a radio's shield is soldered to, and the vias between them (shield in
+// circuit-layout.js).
+function drawFrame(b, { pads, vias }) {
+  b.save();
+  b.lineCap = 'butt';
+  b.strokeStyle = `rgba(${INK.path}, 0.6)`;
+  b.lineWidth = 7;
+  b.beginPath();
+  for (const [from, to] of pads) {
+    b.moveTo(from[0] * CELL, from[1] * CELL);
+    b.lineTo(to[0] * CELL, to[1] * CELL);
+  }
+  b.stroke();
+  b.strokeStyle = `rgba(${INK.gold}, 0.5)`;
+  b.lineWidth = 1;
+  for (const [x, y] of vias) {
+    b.beginPath();
+    b.arc(x * CELL, y * CELL, 1.7, 0, Math.PI * 2);
+    b.stroke();
+  }
+  b.restore();
+}
+
+// Seven-segment digits. Each segment as a line across a digit one wide and two tall, and the
+// ones that make up each figure: a at the top, then clockwise, g across the middle.
+const SEGMENTS = Object.freeze({ a: [0, 0, 1, 0], b: [1, 0, 1, 1], c: [1, 1, 1, 2], d: [0, 2, 1, 2], e: [0, 1, 0, 2], f: [0, 0, 0, 1], g: [0, 1, 1, 1] });
+const FIGURES = Object.freeze({ 1: 'bc', 2: 'abged', 4: 'fgbc', 9: 'abcdfg', A: 'abcefg', B: 'cdefg', F: 'aefg' });
+const DIGIT = 13; // px across
+function strokeDigits(b, part, code, ink, wide) {
+  const [x, y, w, h] = outline(part);
+  b.save();
+  b.lineCap = 'butt';
+  b.strokeStyle = ink;
+  b.lineWidth = wide;
+  b.beginPath();
+  [...code].forEach((figure, i) => {
+    const left = x + w / 2 + (i ? 5.5 : -5.5 - DIGIT);
+    const top = y + h / 2 - DIGIT;
+    for (const name of FIGURES[figure] || 'abcdefg') {
+      const [ax, ay, bx, by] = SEGMENTS[name].map((v) => v * DIGIT);
+      // Cut back at both ends, so the segments stand apart as real ones do.
+      const [dx, dy] = [Math.sign(bx - ax) * 2, Math.sign(by - ay) * 2];
+      b.moveTo(left + ax + dx, top + ay + dy);
+      b.lineTo(left + bx - dx, top + by - dy);
+    }
+  });
+  b.stroke();
+  b.restore();
+}
+
+// The display they are on: a dark block with all its segments out.
+function drawDigits(b, part) {
+  const [x, y, w, h] = outline(part);
+  drawPads(b, part, part.sides[0]);
+  b.fillStyle = 'rgba(6, 9, 12, 1)';
+  b.fillRect(x, y, w, h);
+  b.strokeStyle = `rgba(${INK.path}, 0.75)`;
+  b.lineWidth = 1.2;
+  b.strokeRect(x, y, w, h);
+  strokeDigits(b, part, '??', `rgba(${INK.path}, 0.14)`, 3);
+}
+
 // The coupling capacitors on a port's pairs (portRow): one on each half of every pair.
 function drawCoupling(b, part) {
   const [{ out: [dx], pins }, { pins: far }] = part.sides;
@@ -994,6 +1120,14 @@ function drawPart(b, part) {
   }
   if (part.kind === 'slot' || part.kind === 'ribbon' || part.type === 'fan') {
     (part.kind === 'slot' ? drawSlot : part.kind === 'ribbon' ? drawRibbon : drawFan)(b, part);
+    return;
+  }
+  if (part.kind === 'antenna') {
+    strokeAntenna(b, part, () => `rgba(${INK.path}, 0.8)`, 5);
+    return;
+  }
+  if (part.kind === 'coax' || part.type === 'digits') {
+    (part.kind === 'coax' ? drawCoax : drawDigits)(b, part);
     return;
   }
   if (part.type === 'cell' || part.type === 'button') {
@@ -1061,8 +1195,8 @@ function drawPart(b, part) {
     b.fillText(part.value, x + w / 2 - dx * 2, y + h / 2 - dy * 2);
     return;
   }
-  if (part.type === 'series' || part.type === 'coupling') {
-    (part.type === 'series' ? drawSeries : drawCoupling)(b, part);
+  if (part.kind === 'row') {
+    (part.type === 'coupling' ? drawCoupling : drawSeries)(b, part);
     return;
   }
   if (part.kind === 'passive') {
@@ -1628,6 +1762,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
       if (isLogic(trace.chip) || trace.chip.type === 'plug' || trace.supply) turns[i].lines.push(trace);
       continue;
     }
+    if (lineFlow(trace) === 'beat' && trace.chip.kind === 'passive') continue; // set off by the line before it (tick)
     const own = heroFlow(trace) ? [trace] : trace.bus && trace.bus.length ? trace.bus : [trace];
     const lines = own.filter((t) => index.has(t));
     const key = lines[0] || trace;
@@ -1670,6 +1805,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
     if (flow === 'rail') return { part, flow, list: shuffle(list), next: 0, step: RAIL_STEP, at: 0, last: -Infinity };
     // A crystal ticks at one fixed rate of its own.
     if (flow === 'clock') return { part, flow, list, next: 0, step: rand(CLOCK_TICK[0], CLOCK_TICK[1]), at: random(), last: -Infinity };
+    if (flow === 'beat') return { part, flow, list, next: 0, step: HEARTBEAT, at: random(), last: -Infinity };
     // MKb<3, the heart of the board (owner request, October 16, 2026), beats faster.
     const pace = part && part.hero ? HEART_PACE : 1;
     const cycle = part && part.kind === 'passive' ? FOLLOW_CYCLE : AMBIENT_CYCLE;
@@ -1745,7 +1881,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         p.at = clock + 0.01;
         return false;
       }
-    } else if (p.flow === 'clock' || p.flow === 'power') {
+    } else if (p.flow === 'clock' || p.flow === 'beat' || p.flow === 'power') {
       if (roomFor(bundle) < bundle.lines.length || !fire(bundle)) {
         p.at = clock + 0.01;
         return false;
@@ -1781,7 +1917,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
       if (bundle.way) return false;
       inward = !inward;
     }
-    let speed = bundle.flow === 'rail' || bundle.flow === 'clock' || bundle.flow === 'power' ? 200 : rand(160, 240);
+    let speed = ['rail', 'clock', 'beat', 'power'].includes(bundle.flow) ? 200 : rand(160, 240);
     for (const trace of bundle.lines) {
       const lane = wires.lane(trace, inward);
       if (!lane.ok) return false;
@@ -1822,7 +1958,8 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         const { trace, color } = pulse;
         const first = landed.length;
         // Down the row: transistor (or regulator) to coil to capacitor to the power plane.
-        if (trace.next && index.has(trace.next)) fire({ flow: 'power', way: 'out', lines: [trace.next], load: pulse.load });
+        // A heartbeat goes on through its resistor the same way.
+        if (trace.next && index.has(trace.next)) fire({ flow: lineFlow(trace), way: 'out', lines: [trace.next], load: pulse.load });
         if (pulse.clock) landed.push({ clock: trace.end, color });
         else if (pulse.inward) landed.push({ part: trace.chip, color, inward: true });
         else if (trace.end) landed.push({ part: trace.end, color, inward: false });
@@ -1882,15 +2019,15 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
 }
 
 // This session's board seed: read back as untrusted (a whole number in range) or made and
-// kept now (SESSION_KEYS.bgSeed).
+// kept now (SESSION_KEYS.bgSeed). `fresh`: this is a new board, starting up.
 const SEED_MAX = 0xffffffff;
 function sessionSeed() {
   const store = sessionStore();
   const kept = readJson(store, SESSION_KEYS.bgSeed);
-  if (Number.isInteger(kept) && kept >= 0 && kept <= SEED_MAX) return kept;
-  const fresh = Math.floor(Math.random() * SEED_MAX);
-  writeJson(store, SESSION_KEYS.bgSeed, fresh);
-  return fresh;
+  if (Number.isInteger(kept) && kept >= 0 && kept <= SEED_MAX) return { seed: kept, fresh: false };
+  const seed = Math.floor(Math.random() * SEED_MAX);
+  writeJson(store, SESSION_KEYS.bgSeed, seed);
+  return { seed, fresh: true };
 }
 
 export function startCircuit({ still = false, resume = false } = {}) {
@@ -1913,10 +2050,12 @@ export function startCircuit({ still = false, resume = false } = {}) {
       let edgeVias = [];
       let fiducials = [];
       let cards = []; // where M.2 cards go
+      let frames = []; // where a radio's shield goes
       let print = null; // the lettering (printBoard)
       let flashes = [];
       let lights = makeLights([]); // the chips' processing dots
       let leds = makeLeds([]); // the status lights
+      let codes = makeCodes([]); // the display on a desktop's board
       let traffic = makeTraffic([]);
       let ambient = makeAmbient([]); // stubs, resistors and escaping buses
       let quiet = []; // traces that are not part-to-part nets
@@ -2010,6 +2149,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           b.fill();
         }
         for (const card of cards) drawDrive(b, card, backdrop);
+        for (const frame of frames) drawFrame(b, frame);
         // Mounting holes: plated gold copper rings and their via ring.
         for (const [hx, hy] of holes) {
           b.strokeStyle = `rgba(${INK.gold}, 0.55)`;
@@ -2077,7 +2217,8 @@ export function startCircuit({ still = false, resume = false } = {}) {
         boardH = Math.max(height, screen.height || 0);
         boardRatio = Math.min(window.devicePixelRatio || 1, 2);
         const count = Math.max(MIN_PARTS, Math.min(MAX_PARTS, Math.round((boardW * boardH) / AREA_PER_PART)));
-        seed = sessionSeed();
+        const session = sessionSeed();
+        seed = session.seed;
         const plan = planBoard(Math.ceil(boardW / CELL), Math.ceil(boardH / CELL), count, seed, { cols: Math.ceil(width / CELL), rows: Math.ceil(height / CELL) });
         chips = plan.chips;
         pours = plan.pours;
@@ -2088,6 +2229,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         edgeVias = plan.edgeVias;
         fiducials = plan.fiducials;
         cards = plan.cards;
+        frames = plan.frames;
         print = plan.print;
         traces = plan.traces.map(toPixels);
         // Each trace's bundle, in pixels.
@@ -2125,6 +2267,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         ambient = makeAmbient(quiet, { visible: inView });
         lights = makeLights(chips, { visible: (dot) => dot.x <= width + 4 && dot.y <= height + 4 });
         leds = makeLeds(chips);
+        codes = makeCodes(chips, { booting: session.fresh && !still });
         flashes = [];
         drawBoard();
         restorePulses();
@@ -2138,14 +2281,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
       function savePulses() {
         if (!context.canvas.isConnected || !traces.length) return;
         writeJson(sessionStore(), SESSION_KEYS.bgPulses, {
-          v: 9, seed, w: boardW, h: boardH, at: Date.now(),
+          v: 10, seed, w: boardW, h: boardH, at: Date.now(),
           ...traffic.snapshot(),
           a: ambient.snapshot(),
         });
       }
       function restorePulses() {
         const data = readJson(sessionStore(), SESSION_KEYS.bgPulses);
-        if (!data || data.v !== 9 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
+        if (!data || data.v !== 10 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
         traffic.restore(data);
         ambient.restore(data.a);
         // Move everything on by the time the page change took (at most two seconds), so
@@ -2234,6 +2377,10 @@ export function startCircuit({ still = false, resume = false } = {}) {
             lights.poke(part);
             leds.poke(part);
           }
+          // An antenna glows with what it picks up, as it does with what it sends.
+          for (const { transfer: { from }, d, speed, color } of traffic.pulses) {
+            if (from.kind === 'antenna' && d >= 0 && d < speed * dt) flashes.push({ part: from, life: 0.5, color });
+          }
           lights.tick(dt);
           leds.tick(dt);
           // The quiet lines (makeAmbient). A signal coming in to a part sometimes sets
@@ -2249,6 +2396,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
             if (landed.clock) flashes.push({ part: landed.clock, life: 0.25, color: landed.color });
             else if (landed.part) {
               flashes.push({ part: landed.part, life: 0.4, color: landed.color });
+              codes.poke(landed.part);
               // Through a small part and out the other side: its far line goes next, and a
               // status light at the end of it blinks.
               if (landed.part.kind === 'passive' && !landed.inward) {
@@ -2358,14 +2506,25 @@ export function startCircuit({ still = false, resume = false } = {}) {
               ctx.fill();
             }
           }
+          // The boot code: the lit segments, with a soft glow round them.
+          if (codes.display && codes.display.x0 * CELL <= width && codes.display.y0 * CELL <= height) {
+            strokeDigits(ctx, codes.display, codes.code(), `rgba(${COLORS[0]}, 0.16)`, 8);
+            strokeDigits(ctx, codes.display, codes.code(), `rgba(${COLORS[0]}, 0.95)`, 3);
+          }
           ctx.lineWidth = 1.5;
           for (const flash of flashes) {
             if (flash.current) continue; // drawn above
+            if (flash.part && flash.part.kind === 'antenna') {
+              // Strongest by the feed and nothing at the far end, as the current in one is.
+              const level = flash.life / 0.5;
+              for (const [wide, alpha] of [[11, 0.16], [5, 0.75]]) strokeAntenna(ctx, flash.part, (along) => `rgba(${flash.color}, ${(level * alpha * (1 - along * 0.9)).toFixed(3)})`, wide);
+              continue;
+            }
             if (flash.part) {
               // The part lights up as data lands on it.
               ctx.strokeStyle = `rgba(${flash.color}, ${(flash.life / 0.5 * 0.6).toFixed(3)})`;
               const [fx, fy, fw, fh] = outline(flash.part);
-              if (flash.part.type === 'can' || flash.part.type === 'cell') {
+              if (['can', 'cell', 'coax'].includes(flash.part.type)) {
                 ctx.beginPath();
                 ctx.arc(fx + fw / 2, fy + fh / 2, fw / 2, 0, Math.PI * 2);
                 ctx.stroke();
