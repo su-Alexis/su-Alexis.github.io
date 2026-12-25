@@ -311,6 +311,134 @@ function pointAt(trace, distance) {
   return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, (x1 - x0) / span, (y1 - y0) / span];
 }
 
+// ---------- Current in solid copper ----------
+
+// Power on a copper area (makeArea in circuit-layout.js) fills it from edge to edge, as
+// current does in a wide piece of copper, instead of running as dots down a lane of its own
+// (owner request, December 24, 2026). It comes up out of the packed vias (or in at a part's
+// pad), spreads over the full width, and draws together again where it leaves. Only the
+// picture changes: it is the same pulse, starting and landing when it always did
+// (makeAmbient), so everything after it keeps its timing.
+const FLOW_STEP = 2; // px between the points the copper is worked out at
+const FLOW_BAND = 3; // px of the way covered by each band drawn
+const FLOW_FRONT = 18; // px over which the front of it brightens
+const FLOW_TAIL = 100; // px it takes to fade out behind that
+const FLOW_STRENGTH = 0.4; // at its brightest; it covers far more than a dot does
+const FLOW_EDGE = 3; // cells off the way through over which it fades out
+const FLOW_SHADES = 6; // strengths that fade is drawn in
+
+// How current crosses this area along this line of it. Every point of the copper is so far
+// from where the current comes in and so far from where it goes out: the first says when it
+// gets there, both together how far out of the way that point is (a dead end stays dark).
+// Returns { reach, bands }: how far a pulse goes, in px, to cross all of it, and for each
+// FLOW_BAND px of that, for each shade, the boxes to fill ([x, y, w, h] in px). `area`,
+// `trace` and `parts` as planBoard gives them. Exported for tests; it uses no DOM.
+export function currentThrough(area, trace, parts) {
+  const step = FLOW_STEP / CELL;
+  const corners = area.shapes.flat();
+  const [left, top] = [0, 1].map((i) => Math.floor(Math.min(...corners.map((c) => c[i])) / step));
+  const [right, bottom] = [0, 1].map((i) => Math.ceil(Math.max(...corners.map((c) => c[i])) / step));
+  const [wide, high] = [right - left, bottom - top];
+  const centre = (i) => [(left + (i % wide) + 0.5) * step, (top + Math.floor(i / wide) + 0.5) * step];
+  // The copper, but for what a part's body covers. (Its shapes are all convex.) The pads
+  // standing on it carry the current too, but keep their own colour.
+  const [near, far] = [[left, top], [right, bottom]].map((c) => c.map((n) => n * step));
+  const bodies = parts.filter((p) => p.kind === 'power' && p.x1 > near[0] - 1 && p.x0 < far[0] + 1 && p.y1 > near[1] - 1 && p.y0 < far[1] + 1);
+  const pads = bodies.flatMap(powerPads);
+  const under = (part, [x, y]) => (part.type === 'can'
+    ? Math.hypot(x - (part.x0 + part.x1) / 2, y - (part.y0 + part.y1) / 2) < (part.x1 - part.x0) / 2
+    : x > part.x0 && x < part.x1 && y > part.y0 && y < part.y1);
+  const inside = (shape, [x, y]) => {
+    const turns = shape.map(([ax, ay], i) => {
+      const [bx, by] = shape[(i + 1) % shape.length];
+      return (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    });
+    return turns.every((turn) => turn >= 0) || turns.every((turn) => turn <= 0);
+  };
+  const copper = Array.from({ length: wide * high }, (_, i) => {
+    const spot = centre(i);
+    return area.shapes.some((shape) => inside(shape, spot)) && !bodies.some((part) => under(part, spot));
+  });
+  // How far every point is from the nearest of these, through the copper, in cells: swept
+  // down and back up over it until nothing gets nearer.
+  const distances = (from) => {
+    const away = new Float32Array(wide * high).fill(Infinity);
+    for (const [x, y] of from) away[(Math.floor(y / step) - top) * wide + Math.floor(x / step) - left] = 0;
+    const beside = [[-1, 0, 1], [0, -1, 1], [-1, -1, Math.SQRT2], [1, -1, Math.SQRT2]];
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const way of [1, -1]) {
+        for (let n = 0; n < away.length; n += 1) {
+          const i = way > 0 ? n : away.length - 1 - n;
+          if (!copper[i]) continue;
+          const [x, y] = [i % wide, Math.floor(i / wide)];
+          for (const [dx, dy, long] of beside) {
+            const [nx, ny] = [x + dx * way, y + dy * way];
+            if (nx < 0 || ny < 0 || nx >= wide || ny >= high) continue;
+            const d = away[ny * wide + nx] + long * step;
+            if (d < away[i] - 1e-4) {
+              away[i] = d;
+              moved = true;
+            }
+          }
+        }
+      }
+    }
+    return away;
+  };
+  // An end with a part on it is that part's pad; one without goes to the power plane, by
+  // all of the packed vias at once.
+  const { points } = trace;
+  const plane = [...area.vias, points[points.length - 1]];
+  const ends = [[points[0]], trace.end ? [points[points.length - 1]] : plane];
+  const [from, to] = (trace.supply ? ends.reverse() : ends).map(distances);
+  const total = from.map((d, i) => d + to[i]);
+  const at = ([x, y]) => (Math.floor(y / step) - top) * wide + Math.floor(x / step) - left;
+  const longest = Math.max(...ends.flat().map((end) => total[at(end)]).filter(Number.isFinite));
+  const { length } = toPixels(trace);
+  const bands = [];
+  let reach = 0;
+  for (let i = 0; i < copper.length; i += 1) {
+    if (!copper[i] || !Number.isFinite(total[i])) continue;
+    const shade = Math.ceil(FLOW_SHADES * Math.min(1, 1 - (total[i] - longest) / FLOW_EDGE));
+    if (shade <= 0) continue;
+    // Into a part it lands just as the pulse does; down to the plane it runs on past.
+    const d = trace.end || trace.supply ? (from[i] / (total[i] || 1)) * length : from[i] * CELL;
+    reach = Math.max(reach, d);
+    const band = (bands[Math.floor(d / FLOW_BAND)] ||= Array.from({ length: FLOW_SHADES }, () => []));
+    const boxes = band[shade - 1];
+    const [x, y] = [(left + (i % wide)) * FLOW_STEP, (top + Math.floor(i / wide)) * FLOW_STEP];
+    if (pads.some(([px, py, pw, ph]) => x + 1 > px && x + 1 < px + pw && y + 1 > py && y + 1 < py + ph)) continue;
+    // Neighbours in a row make one box.
+    const last = boxes[boxes.length - 1];
+    if (last && last[1] === y && last[0] + last[2] === x) last[2] += FLOW_STEP;
+    else boxes.push([x, y, FLOW_STEP, FLOW_STEP]);
+  }
+  return { reach, bands: Array.from(bands, (band) => band || []) };
+}
+
+// How bright the current is this many px behind its front.
+const flowLevel = (behind) => (behind <= 0 || behind >= FLOW_FRONT + FLOW_TAIL ? 0
+  : behind < FLOW_FRONT ? behind / FLOW_FRONT
+    : (1 - (behind - FLOW_FRONT) / FLOW_TAIL) ** 1.6);
+
+// The current in one area, its front `d` px along. (`paths`: its bands, ready to fill.)
+function drawCurrent(ctx, { paths }, d, color) {
+  const strength = ctx.globalAlpha;
+  ctx.fillStyle = `rgb(${color})`;
+  const first = Math.max(0, Math.floor((d - FLOW_FRONT - FLOW_TAIL) / FLOW_BAND));
+  for (let k = first; k < paths.length && k * FLOW_BAND < d; k += 1) {
+    const level = flowLevel(d - (k + 0.5) * FLOW_BAND) * FLOW_STRENGTH;
+    if (level <= 0) continue;
+    paths[k].forEach((path, shade) => {
+      if (!path) return;
+      ctx.globalAlpha = strength * level * ((shade + 1) / FLOW_SHADES);
+      ctx.fill(path);
+    });
+  }
+  ctx.globalAlpha = strength;
+}
+
 // The pads along one side of a chip or a port, from the body's edge out to the pin point,
 // where the trace starts. A pair's pin is two thin ones, a line on each, and between two
 // pairs stands the ground pin that keeps them apart: a short pad with no trace, drawn only.
@@ -453,6 +581,20 @@ function drawButton(b, part, [x, y, w, h]) {
   b.fillText(part.label, x + w / 2, y + h / 2);
 }
 
+// The pads a power part's row runs through, wide ones for the current, and a transistor's gate, as
+// [x, y, w, h] in px (the connector's are drawn with it).
+function powerPads(part) {
+  if (part.type === 'plug') return [];
+  return part.sides.flatMap(({ out, pins }, i) => pins.flatMap(([px, py]) => {
+    // A regulator's: three pins side by side, all on the same copper.
+    if (part.type === 'reg' && i < 2) return [-8, 0, 8].map((k) => [px * CELL - out[0] * 1.5 + out[1] * k - (out[0] ? 5 : 2), py * CELL - out[1] * 1.5 + out[0] * k - (out[0] ? 2 : 5), out[0] ? 10 : 4, out[0] ? 4 : 10]);
+    const [along, wide] = i < 2 ? [8, part.type === 'fet' ? 22 : part.type in INPUT_PARTS ? 12 : 14] : [CELL, 4];
+    const [pw, ph] = out[0] ? [along, wide] : [wide, along];
+    const back = i < 2 ? 0 : CELL * 0.5;
+    return [[px * CELL - out[0] * back - pw / 2, py * CELL - out[1] * back - ph / 2, pw, ph]];
+  }));
+}
+
 // The power corner's parts (makePower), at `box` in pixels.
 function drawPower(b, part, [x, y, w, h]) {
   const cx = x + w / 2;
@@ -482,21 +624,8 @@ function drawPower(b, part, [x, y, w, h]) {
     }
     return; // (its name is part of the print)
   }
-  // The pads its row runs through, wide ones for the current, and a transistor's gate.
   b.fillStyle = `rgba(${INK.path}, 0.8)`;
-  part.sides.forEach(({ out, pins }, i) => {
-    for (const [px, py] of pins) {
-      const [along, wide] = i < 2 ? [8, part.type === 'fet' ? 22 : part.type in INPUT_PARTS ? 12 : 14] : [CELL, 4];
-      const [pw, ph] = out[0] ? [along, wide] : [wide, along];
-      const back = i < 2 ? 0 : CELL * 0.5;
-      if (part.type === 'reg' && i < 2) {
-        // Three pins side by side, all on the same copper.
-        for (const k of [-8, 0, 8]) b.fillRect(px * CELL - out[0] * 1.5 + out[1] * k - (out[0] ? 5 : 2), py * CELL - out[1] * 1.5 + out[0] * k - (out[0] ? 2 : 5), out[0] ? 10 : 4, out[0] ? 4 : 10);
-        continue;
-      }
-      b.fillRect(px * CELL - out[0] * back - pw / 2, py * CELL - out[1] * back - ph / 2, pw, ph);
-    }
-  });
+  for (const pad of powerPads(part)) b.fillRect(...pad);
   b.strokeStyle = `rgba(${INK.path}, 0.75)`;
   if (part.type === 'can') {
     // A can capacitor from above: a round metal can on its square base, the stripe on the
@@ -1496,6 +1625,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         pulses.splice(i, 1);
         wires.remove(pulse);
         const { trace, color } = pulse;
+        const first = landed.length;
         // Down the row: transistor (or regulator) to coil to capacitor to the power plane.
         if (trace.next && index.has(trace.next)) fire({ flow: 'power', way: 'out', lines: [trace.next] });
         if (pulse.clock) landed.push({ clock: trace.end, color });
@@ -1505,6 +1635,8 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
           const [x, y] = trace.points[trace.points.length - 1];
           landed.push({ x, y, color });
         }
+        // In solid copper the rest of the current is still on its way (drawCurrent).
+        if (trace.inside && landed[first]) landed[first].rest = pulse;
       }
       // A part with many lines (the processor's fan-out) can be due more than once in a
       // frame; it takes up to TURNS_PER_TICK turns, so its cycle keeps time.
@@ -1749,6 +1881,18 @@ export function startCircuit({ still = false, resume = false } = {}) {
           trace.bus = trace.bus.map((t) => byPlan.get(t)).filter(Boolean);
           if (trace.next) trace.next = byPlan.get(trace.next);
         });
+        for (const area of areas) {
+          for (const line of area.lines) {
+            const { reach, bands } = currentThrough(area, line, chips);
+            const paths = bands.map((band) => band.map((boxes) => {
+              if (!boxes.length) return null;
+              const path = new Path2D();
+              for (const box of boxes) path.rect(...box);
+              return path;
+            }));
+            byPlan.get(line).current = { reach, paths };
+          }
+        }
         // The nets between chips carry the data; the rest is ambient.
         const links = new Map();
         plan.traces.forEach((trace, i) => {
@@ -1880,6 +2024,11 @@ export function startCircuit({ still = false, resume = false } = {}) {
           // The quiet lines (makeAmbient). A signal coming in to a part sometimes sets
           // it sending data over a net, as input would.
           for (const landed of ambient.tick(dt)) {
+            if (landed.rest && landed.rest.trace.current) {
+              // The pulse is done, but the current behind it still has to drain away.
+              const { trace, d, speed } = landed.rest;
+              flashes.push({ current: trace.current, d, speed, color: landed.color, life: (trace.current.reach + FLOW_FRONT + FLOW_TAIL - d) / speed });
+            }
             if (landed.clock) flashes.push({ part: landed.clock, life: 0.25, color: landed.color });
             else if (landed.part) {
               flashes.push({ part: landed.part, life: 0.4, color: landed.color });
@@ -1892,7 +2041,10 @@ export function startCircuit({ still = false, resume = false } = {}) {
               if (landed.inward && random() < 0.3) traffic.kick(landed.part);
             } else flashes.push({ x: landed.x, y: landed.y, life: 0.45, color: landed.color });
           }
-          for (const flash of flashes) flash.life -= dt;
+          for (const flash of flashes) {
+            flash.life -= dt;
+            if (flash.current) flash.d += flash.speed * dt;
+          }
           flashes = flashes.filter((f) => f.life > 0);
         },
         draw(fade) {
@@ -1902,8 +2054,12 @@ export function startCircuit({ still = false, resume = false } = {}) {
           if (board.width) ctx.drawImage(board, 0, 0, boardW, boardH);
           // Data on the nets at full strength; the quiet lines' housekeeping a little
           // fainter, so it fills the board in without competing with it.
+          // Power in solid copper goes under both, filling it (drawCurrent).
+          for (const { current, d, color } of flashes) if (current) drawCurrent(ctx, current, d, color);
+          for (const { trace, d, color } of ambient.pulses) if (trace.current && inView(trace)) drawCurrent(ctx, trace.current, d, color);
           for (const [pulses, strength] of [[traffic.pulses, 0.85], [ambient.pulses, 0.6]]) {
             for (const pulse of pulses) {
+              if (pulse.trace.current) continue;
               const tail = pulse.tail || TAIL;
               for (let k = tail; k >= 0; k -= 1) {
                 const d = pulse.d - k * TAIL_GAP;
@@ -1987,6 +2143,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           }
           ctx.lineWidth = 1.5;
           for (const flash of flashes) {
+            if (flash.current) continue; // drawn above
             if (flash.part) {
               // The part lights up as data lands on it.
               ctx.strokeStyle = `rgba(${flash.color}, ${(flash.life / 0.5 * 0.6).toFixed(3)})`;

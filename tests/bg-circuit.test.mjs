@@ -5,7 +5,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planBoard, heartIsOpen, isNet } from '../site/assets/js/ui/circuit-layout.js';
-import { makeTraffic, makeAmbient, makeLights, makeLeds, chipDots } from '../site/assets/js/ui/bg-circuit.js';
+import { makeTraffic, makeAmbient, makeLights, makeLeds, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set
 // again before each test, so a run gives the same result every time and a test that fails
@@ -823,6 +823,63 @@ test('copper areas are solid, hold only their own lines, and keep clear of the p
       else for (const area of crossed) assert.ok(trace.signal !== 'data' && (cells[0] === area || cells[cells.length - 1] === area), 'only what ends on it touches it');
     }
   }
+});
+
+// Owner request, December 24, 2026: current spreads across a whole piece of copper, so it
+// is drawn filling the area, not as dots down a lane.
+test('current fills a copper area from edge to edge, on its way through and nowhere else', () => {
+  let strips = 0;
+  for (const board of [...desktops, ...edgeBoards, ...narrowBoards]) {
+    const bodies = board.chips.filter((part) => part.kind === 'power' && part.type !== 'can');
+    for (const area of board.areas) {
+      for (const line of area.lines) {
+        const { reach, bands } = currentThrough(area, line, board.chips);
+        const length = line.points.slice(1).reduce((n, [x, y], i) => n + Math.hypot(x - line.points[i][0], y - line.points[i][1]) * 10, 0);
+        const when = new Map(); // each lit spot (2 px) -> when the current gets there
+        bands.forEach((shades, k) => shades.flat().forEach(([x, y, w, h]) => {
+          for (let i = 0; i < w; i += 2) {
+            const spot = [(x + i + 1) / 10, (y + h / 2) / 10];
+            // (On the very edge counts as on it.)
+            assert.ok(area.shapes.some((shape) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].some(([a, b]) => within(shape, [spot[0] + a / 100, spot[1] + b / 100]))), 'only on the copper');
+            assert.ok(!bodies.some((p) => spot[0] > p.x0 && spot[0] < p.x1 && spot[1] > p.y0 && spot[1] < p.y1), 'not over a part');
+            assert.ok(!when.has(`${spot}`), 'each spot once');
+            when.set(`${spot}`, { spot, k });
+          }
+        }));
+        assert.ok(when.size > 100, 'it fills the area');
+        if (line.end || line.supply) assert.ok(reach <= length + 1 && reach > length * 0.75, `it lands with its pulse (${reach} of ${length})`);
+        if (!line.supply) continue;
+        // Past its own chip the strip stays dark: that copper is a dead end for it.
+        const [pin, plane] = [line.points[0], line.points[line.points.length - 1]];
+        const { out } = line.chip.sides[0];
+        const along = out[0] ? 1 : 0; // the way the strip runs, for a column of them
+        const lit = [...when.values()];
+        if (line.points.length < 3) continue; // one on its own, its strip straight ahead
+        const way = Math.sign(pin[along] - plane[along]);
+        assert.ok(lit.every(({ spot }) => (spot[along] - pin[along]) * way < 6), 'dark beyond its chip');
+        // On the way there, every row across the strip is lit from one edge to the other.
+        const edges = area.cells.filter((cell) => (cell[along] - plane[along]) * way === 1).map((cell) => cell[1 - along]);
+        const row = lit.filter(({ spot }) => Math.abs(spot[along] - plane[along] - way * 1.1) < 0.05);
+        assert.ok(row.length >= (Math.max(...edges) - Math.min(...edges) + 0.8) * 5 - 1, `lit right across (${row.length} spots)`);
+        strips += 1;
+      }
+    }
+  }
+  assert.ok(strips >= 20, `strips checked (${strips})`);
+});
+
+test('when power lands from solid copper, the pulse is handed on so the rest can drain away', () => {
+  const quiet = quietOf(desktops[0]);
+  const ambient = makeAmbient(quiet, { cap: 110 });
+  const drained = new Set();
+  for (let t = 0; t < 20 * 10; t += 1) {
+    for (const { rest } of ambient.tick(0.05)) {
+      if (!rest) continue;
+      assert.ok(rest.trace.inside && rest.d >= rest.trace.length && !ambient.pulses.includes(rest));
+      drained.add(rest.trace);
+    }
+  }
+  assert.equal(drained.size, quiet.filter((trace) => trace.inside).length, 'every line in copper');
 });
 
 test('regulators take turns on a steady beat: supply in, through the coil, out', () => {

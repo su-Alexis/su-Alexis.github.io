@@ -298,7 +298,7 @@ function boxOf([[ax, ay], [bx, by]]) {
 //   cells    every grid point they cover, which nothing else may use
 //   vias     the packed ones, in cells (not on the grid: closer together than that)
 //   lines    the traces that run inside it: the area is their copper, so they are not
-//            drawn, only the data on them
+//            drawn, and power on them fills it (currentThrough in bg-circuit.js)
 function makeArea(at) {
   const area = { shapes: [], cells: [], vias: [], lines: [] };
   return {
