@@ -201,6 +201,9 @@ export const SLOTS = Object.freeze({
 const SLOT_DEEP = 3; // cells across a slot
 const SLOT_KEY = 6.5; // cells from the end of a PCIe slot to its notch: the short part is for power
 const CARD_DEEP = 3; // and how far in from the edge a card's own gold contacts reach (cardEdge)
+// The first three of those are the 12 V ones: from the ends of them (they are 3 px wide, 5 px
+// apart, drawContacts in bg-circuit.js) to where their copper widens, in cells: u0, v0, u1, v1.
+const SUPPLY_CONTACTS = Object.freeze([0.6, 0, 1.9, 2]);
 // The memory round a graphics card's GPU (cardEdge): cells a side, and how many lines to each.
 const VRAM = Object.freeze({ size: 6, lines: 5 });
 const SLOT_HOSTS = ['SoC', 'FPGA', 'WAFF-1']; // chips that run them, if one of these names is left
@@ -1627,8 +1630,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   //             takes the static off, and coupling capacitors, straight to the GPU: a picture
   //             only ever goes out
   //   contacts  the gold ones that go in the slot, along the board's other edge, with no copper
-  //             near them: a short part that brings the 12 V supply in, onto copper of its
-  //             own, the notch, and the pairs to and from the GPU right after it
+  //             near them: a short part whose first three bring the 12 V supply in, onto
+  //             copper of its own, the notch, and the pairs to and from the GPU right after it
   //   GPU       a big chip, though well short of MKb<3
   //   memory    identical chips on its other two sides, all as far from it as each other, so
   //             that every line is as long as the next, with capacitors between
@@ -1730,24 +1733,27 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
 
       const edge = {
         kind: 'slot', type: 'edge', fixed: true, ...boxOf([at(start, 0), at(start + long, CARD_DEEP)]),
-        sides: [{ out: along, pins: [...link.map((w) => at(lane + w, CARD_DEEP + 1)), at(start + 3, CARD_DEEP + 1)] }], label: '',
+        sides: [{ out: along, pins: [...link.map((w) => at(lane + w, CARD_DEEP + 1)), at(start + 1, CARD_DEEP + 1)] }], label: '',
         notch: at(start, 0), key: SLOT_KEY * CELL,
       };
       addPart(edge, full ? 'PCIE X16' : 'PCIE X8');
       // Every contact is as long as the ones in use, so nothing may run across their ends.
       for (let u = start; u <= start + long; u += 1) grid.set(...at(u, CARD_DEEP + 1), PART);
       linkUp(gpu, edge, (k, w) => at(lane + w, gv - 1 - k), scale(along, -1), link, reach);
-      // The supply, on copper that takes in all the contacts of the short part.
-      const { area, cover, pack } = makeArea((u, v) => at(start + u, CARD_DEEP + 1 + v));
-      cover(1, 0, 5, 4);
-      const cells = cellsOf([at(start + 3, CARD_DEEP + 1), at(start + 3, CARD_DEEP + 4)]);
+      // The supply. On a real card only the first three contacts on this side are 12 V, and
+      // the fourth is ground, so its copper starts where those three end and stays well away
+      // from the others (Alexis spotted it lying over all of them, December 25, 2026).
+      const { area, neck, cover, pack } = makeArea((u, v) => at(start + u, CARD_DEEP + 1 + v));
+      neck(...SUPPLY_CONTACTS, [[1, 0], [1, 1]]);
+      cover(0, 2, 4, 4);
+      const cells = cellsOf([[1, 0], [1, 2], [2, 3]].map(([u, v]) => at(start + u, CARD_DEEP + 1 + v)));
       claimTrace(grid, cells);
       const supply = addTrace(cells, edge, null, true);
       Object.assign(supply, { flow: 'drive', carries: 'power' });
       area.lines.push(supply);
-      pack(1, 1.7, 5, 4, cells);
+      pack(0, 2, 4, 4, cells);
       addArea(area);
-      voltages.push({ text: '12V', places: [6, 7, 8].flatMap((v) => [3, 2, 4, 1, 5].map((u) => [...scale(at(start + u, CARD_DEEP + v), CELL), false])) });
+      voltages.push({ text: '12V', places: [6, 7, 8].flatMap((v) => [2, 1, 3, 4, 5].map((u) => [...scale(at(start + u, CARD_DEEP + v), CELL), false])) });
       bare.push(boxOf([at(start - 2, 0), at(start + long + 2, CARD_DEEP + 1)]));
       return top;
     }

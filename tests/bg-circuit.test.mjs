@@ -2020,6 +2020,17 @@ test('a graphics card has its gold contacts along one real edge and its ports al
     const [supply] = board.traces.filter((t) => t.chip === edge && !t.end);
     assert.ok(supply.via && supply.tone === 'gold' && supply.signal === 'power');
     assert.ok(board.areas.some((area) => area.lines.length === 1 && area.lines[0] === supply && area.vias.length > 8), 'with vias down to its plane');
+    // That copper starts where the first three contacts end, the only 12 V ones on a real
+    // card, and touches no other (Alexis, December 25, 2026: it used to lie over all of them).
+    const feed = board.areas.find((area) => area.lines[0] === supply);
+    const before = Math.sign(out[1] ? edge.x0 + edge.x1 - edge.notch[0] * 2 : edge.y0 + edge.y1 - edge.notch[1] * 2);
+    const spot = (u, v) => (out[1] ? [edge.notch[0] + u * before, edge.y1 + v] : [edge.x1 + v, edge.notch[1] + u * before]);
+    for (let k = 0; k < 11; k += 1) {
+      const covered = (v) => feed.shapes.some((shape) => within(shape, spot((7.5 + 5 * k) / PX, v)));
+      assert.ok(!covered(0.5) && !covered(0.95), `not over contact ${k + 1}`);
+      assert.equal(covered(1.05), k < 3, `contact ${k + 1}, ${board.where}`);
+      assert.ok(k < 3 || !covered(2), `well clear of contact ${k + 1}`);
+    }
     const along = ([x, y]) => Math.abs(out[1] ? x - edge.notch[0] : y - edge.notch[1]) * PX;
     assert.ok(along(supply.points[0]) < edge.key && [...got, ...sent].every((t) => along(farEnd(t)) > edge.key), 'the notch between');
     assert.ok(board.print.texts.some(({ text }) => text === '12V'));

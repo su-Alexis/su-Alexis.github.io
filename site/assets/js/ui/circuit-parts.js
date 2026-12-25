@@ -209,6 +209,12 @@ export function makeArea(at) {
       area.shapes.push([[a + cut, b], [c - cut, b], [c, b + cut], [c, d - cut], [c - cut, d], [a + cut, d], [a, d - cut], [a, b + cut]].map(([u, v]) => at(u, v)));
       for (let u = u0; u <= u1; u += 1) for (let v = v0; v <= v1; v += 1) area.cells.push(at(u, v));
     },
+    // Joins it to something narrower: a strip from (u0, v0) to (u1, v1) exactly, right up to
+    // that thing's own copper but not over it. `points`: the grid points in it.
+    neck(u0, v0, u1, v1, points) {
+      area.shapes.push([[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(u, v)));
+      for (const [u, v] of points) area.cells.push(at(u, v));
+    },
     // Packs vias into a box of it, clear of the lines and vias already there (`taken`).
     pack(u0, v0, u1, v1, taken) {
       const steps = (from, to) => {
