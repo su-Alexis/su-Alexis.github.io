@@ -841,7 +841,9 @@ test('current fills a copper area from edge to edge, on its way through and nowh
     const bodies = board.chips.filter((part) => part.kind === 'power' && part.type !== 'can');
     for (const area of board.areas) {
       for (const line of area.lines) {
-        const { reach, bands } = currentThrough(area, line, board.chips);
+        const { reach, bands, steady } = currentThrough(area, line, board.chips);
+        // Rough on the way in, smooth once it has been through a coil.
+        assert.equal(steady, ['coil', 'can'].includes(line.chip.type), 'steady past the coil, and only there');
         const length = line.points.slice(1).reduce((n, [x, y], i) => n + Math.hypot(x - line.points[i][0], y - line.points[i][1]) * 10, 0);
         const when = new Map(); // each lit spot (2 px) -> when the current gets there
         bands.forEach((shades, k) => shades.flat().forEach(([x, y, w, h]) => {

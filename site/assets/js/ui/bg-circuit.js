@@ -319,19 +319,26 @@ function pointAt(trace, distance) {
 // pad), spreads over the full width, and draws together again where it leaves. Only the
 // picture changes: it is the same pulse, starting and landing when it always did
 // (makeAmbient), so everything after it keeps its timing.
+// On its way in, current comes in waves (FLOW_WAVE), as each chip pulls it in bursts. Past
+// a coil it has been smoothed, so there the copper keeps a steady glow, fainter where the
+// vias have taken some of the current down, and only swells a little as each pulse comes by
+// (FLOW_SWELL; owner request, December 24, 2026: true to how these supplies work).
 const FLOW_STEP = 2; // px between the points the copper is worked out at
 const FLOW_BAND = 3; // px of the way covered by each band drawn
-const FLOW_FRONT = 18; // px over which the front of it brightens
-const FLOW_TAIL = 100; // px it takes to fade out behind that
-const FLOW_STRENGTH = 0.4; // at its brightest; it covers far more than a dot does
+// `front`: px over which the front of it brightens; `tail`: px it takes to fade out behind
+// that; `strength`: at its brightest (it covers far more than a dot does).
+const FLOW_WAVE = Object.freeze({ front: 18, tail: 100, strength: 0.4 });
+const FLOW_SWELL = Object.freeze({ front: 50, tail: 130, strength: 0.12 });
+const FLOW_STEADY = [0.22, 0.1]; // the steady glow, before the vias and at the far end of them
 const FLOW_EDGE = 3; // cells off the way through over which it fades out
 const FLOW_SHADES = 6; // strengths that fade is drawn in
 
 // How current crosses this area along this line of it. Every point of the copper is so far
 // from where the current comes in and so far from where it goes out: the first says when it
 // gets there, both together how far out of the way that point is (a dead end stays dark).
-// Returns { reach, bands }: how far a pulse goes, in px, to cross all of it, and for each
-// FLOW_BAND px of that, for each shade, the boxes to fill ([x, y, w, h] in px). `area`,
+// Returns { reach, bands, steady }: how far a pulse goes, in px, to cross all of it; for
+// each FLOW_BAND px of that, for each shade, the boxes to fill ([x, y, w, h] in px); and
+// whether the current has been through a coil by now (all but the supply has). `area`,
 // `trace` and `parts` as planBoard gives them. Exported for tests; it uses no DOM.
 export function currentThrough(area, trace, parts) {
   const step = FLOW_STEP / CELL;
@@ -414,29 +421,41 @@ export function currentThrough(area, trace, parts) {
     if (last && last[1] === y && last[0] + last[2] === x) last[2] += FLOW_STEP;
     else boxes.push([x, y, FLOW_STEP, FLOW_STEP]);
   }
-  return { reach, bands: Array.from(bands, (band) => band || []) };
+  return { reach, bands: Array.from(bands, (band) => band || []), steady: !trace.supply };
 }
 
-// How bright the current is this many px behind its front.
-const flowLevel = (behind) => (behind <= 0 || behind >= FLOW_FRONT + FLOW_TAIL ? 0
-  : behind < FLOW_FRONT ? behind / FLOW_FRONT
-    : (1 - (behind - FLOW_FRONT) / FLOW_TAIL) ** 1.6);
-
-// The current in one area, its front `d` px along. (`paths`: its bands, ready to fill.)
-function drawCurrent(ctx, { paths }, d, color) {
-  const strength = ctx.globalAlpha;
+// The current moving through one area, its front `d` px along. (`paths`: its bands, ready
+// to fill.)
+const moveOf = ({ steady }) => (steady ? FLOW_SWELL : FLOW_WAVE);
+function drawCurrent(ctx, current, d, color) {
+  const { front, tail, strength } = moveOf(current);
+  const whole = ctx.globalAlpha;
   ctx.fillStyle = `rgb(${color})`;
-  const first = Math.max(0, Math.floor((d - FLOW_FRONT - FLOW_TAIL) / FLOW_BAND));
-  for (let k = first; k < paths.length && k * FLOW_BAND < d; k += 1) {
-    const level = flowLevel(d - (k + 0.5) * FLOW_BAND) * FLOW_STRENGTH;
-    if (level <= 0) continue;
-    paths[k].forEach((path, shade) => {
+  current.paths.forEach((band, k) => {
+    const behind = d - (k + 0.5) * FLOW_BAND;
+    if (behind <= 0 || behind >= front + tail) return;
+    const level = strength * (behind < front ? behind / front : (1 - (behind - front) / tail) ** 1.6);
+    band.forEach((path, shade) => {
       if (!path) return;
-      ctx.globalAlpha = strength * level * ((shade + 1) / FLOW_SHADES);
+      ctx.globalAlpha = whole * level * ((shade + 1) / FLOW_SHADES);
       ctx.fill(path);
     });
-  }
-  ctx.globalAlpha = strength;
+  });
+  ctx.globalAlpha = whole;
+}
+
+// The steady glow on an area past a coil, as a fill for its shapes: even as far as the pad
+// the last stretch starts from, then fainter toward the end. null for the others.
+function steadyGlow(b, { lines, shapes }) {
+  const last = lines.find((line) => !line.supply && !line.end);
+  if (!last) return null;
+  const [from, to] = [last.points[0], last.points[last.points.length - 1]];
+  const way = [Math.sign(to[0] - from[0]), Math.sign(to[1] - from[1])];
+  const long = Math.max(...shapes.flat().map((corner) => dot(add(corner, scale(from, -1)), way)));
+  const end = add(from, scale(way, long));
+  const glow = b.createLinearGradient(...scale(from, CELL), ...scale(end, CELL));
+  FLOW_STEADY.forEach((level, i) => glow.addColorStop(i, `rgba(${INK.gold}, ${level})`));
+  return glow;
 }
 
 // The pads along one side of a chip or a port, from the body's edge out to the pin point,
@@ -1770,13 +1789,18 @@ export function startCircuit({ still = false, resume = false } = {}) {
         }
         // The copper areas where the most power runs (makeArea), in the same gold as the
         // power lines and fainter still, being wider, with their vias packed tight.
-        b.fillStyle = `rgba(${INK.gold}, 0.17)`;
         for (const area of areas) {
+          b.fillStyle = `rgba(${INK.gold}, 0.17)`;
           b.beginPath();
           for (const shape of area.shapes) {
             shape.forEach(([x, y], i) => (i ? b.lineTo(x * CELL, y * CELL) : b.moveTo(x * CELL, y * CELL)));
             b.closePath();
           }
+          b.fill();
+          // Smoothed power on it glows all the time (drawCurrent adds what moves).
+          const glow = steadyGlow(b, area);
+          if (!glow) continue;
+          b.fillStyle = glow;
           b.fill();
         }
         b.strokeStyle = `rgba(${INK.gold}, 0.5)`;
@@ -1883,14 +1907,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
         });
         for (const area of areas) {
           for (const line of area.lines) {
-            const { reach, bands } = currentThrough(area, line, chips);
+            const { reach, bands, steady } = currentThrough(area, line, chips);
             const paths = bands.map((band) => band.map((boxes) => {
               if (!boxes.length) return null;
               const path = new Path2D();
               for (const box of boxes) path.rect(...box);
               return path;
             }));
-            byPlan.get(line).current = { reach, paths };
+            byPlan.get(line).current = { reach, paths, steady };
           }
         }
         // The nets between chips carry the data; the rest is ambient.
@@ -2026,8 +2050,10 @@ export function startCircuit({ still = false, resume = false } = {}) {
           for (const landed of ambient.tick(dt)) {
             if (landed.rest && landed.rest.trace.current) {
               // The pulse is done, but the current behind it still has to drain away.
-              const { trace, d, speed } = landed.rest;
-              flashes.push({ current: trace.current, d, speed, color: landed.color, life: (trace.current.reach + FLOW_FRONT + FLOW_TAIL - d) / speed });
+              const { trace: { current }, d, speed } = landed.rest;
+              const { front, tail } = moveOf(current);
+              flashes.push({ current, d, speed, color: landed.color, life: (current.reach + front + tail - d) / speed });
+              if (!landed.part) continue; // down all the vias at once: no ring round one of them
             }
             if (landed.clock) flashes.push({ part: landed.clock, life: 0.25, color: landed.color });
             else if (landed.part) {
