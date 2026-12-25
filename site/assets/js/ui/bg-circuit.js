@@ -3,7 +3,8 @@
 // default" brings it back; ui/backgrounds.js starts and stops it, ui/canvas-bg.js runs
 // the loop.
 //
-// ui/circuit-layout.js lays the board out, with how it is done and the rules it keeps.
+// ui/circuit-layout.js lays the board out, with how it is done and the rules it keeps, from
+// the parts in ui/circuit-parts.js.
 // The board is planned for the whole screen and drawn once onto an offscreen canvas, so
 // each frame only copies it and draws the pulses, and resizing the window shows more or
 // less of the same board. Data flows between parts over their nets as chains of cause and
@@ -17,10 +18,8 @@ import { el } from '../utils/dom.js';
 import { startCanvas } from './canvas-bg.js';
 import { sessionStore, readJson, writeJson } from '../core/storage.js';
 import { SESSION_KEYS } from '../core/constants.js';
-import {
-  CELL, COLORS, SIGNAL, COPPER, INPUT_PARTS, PLATE, rand, add, scale, dot, shuffle,
-  isLogic, isNet, allPins, planBoard, outline,
-} from './circuit-layout.js';
+import { COLORS, SIGNAL, COPPER, INPUT_PARTS, PLATE, planBoard } from './circuit-layout.js';
+import { CELL, rand, add, scale, dot, shuffle, isLogic, isNet, allPins, outline } from './circuit-parts.js';
 
 // (planBoard is the only thing with a seed: what moves on the board is new every time.)
 const random = Math.random;
