@@ -57,6 +57,7 @@ const CARRY_ON = 0.85; // chance a part passes data on once it arrives
 const TAIL = 10; // dots in a pulse's tail
 const AMBIENT_TAIL = 6; // shorter, on the quiet lines: a quick blip, not a streak
 const TAIL_GAP = 4; // px between tail dots
+const PAIR_GAP = 4; // px between the two lines of a pair (wirePairs in circuit-layout.js)
 // The board's palette (owner request, October 14, 2026), on the page's own black:
 //   deep blue-teal #16383F  subtle background circuitry (the copper pour, chip bodies)
 //   muted teal-blue #327783 circuit paths and node outlines
@@ -269,7 +270,7 @@ export function makeLeds(parts) {
 
 // A trace in pixels, with the cumulative length at each corner for placing pulses.
 function toPixels(trace) {
-  const points = trace.points.map(([x, y]) => [x * CELL, y * CELL]);
+  const points = (trace.path || trace.points).map(([x, y]) => [x * CELL, y * CELL]); // `path`: folded (foldLine)
   const at = [0];
   for (let i = 1; i < points.length; i += 1) {
     at.push(at[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
@@ -278,9 +279,27 @@ function toPixels(trace) {
   // offset into the board, so only the near edges matter).
   const minX = Math.min(...points.map((p) => p[0]));
   const minY = Math.min(...points.map((p) => p[1]));
-  return { ...trace, points, at, length: at[at.length - 1], minX, minY };
+  const halves = trace.pair ? [-1, 1].map((side) => beside(points, (side * PAIR_GAP) / 2)) : null;
+  return { ...trace, points, halves, at, length: at[at.length - 1], minX, minY };
 }
 
+// A line running `off` px to one side of these points the whole way, for the two halves of a
+// pair. At a bend it goes to where the two straight stretches beside it meet.
+function beside(points, off) {
+  const normals = points.slice(1).map(([x, y], i) => {
+    const [dx, dy] = [x - points[i][0], y - points[i][1]];
+    const long = Math.hypot(dx, dy) || 1;
+    return [-dy / long, dx / long];
+  });
+  return points.map(([x, y], i) => {
+    const before = normals[Math.max(0, i - 1)];
+    const after = normals[Math.min(normals.length - 1, i)];
+    const k = off / (1 + dot(before, after));
+    return [x + (before[0] + after[0]) * k, y + (before[1] + after[1]) * k];
+  });
+}
+
+// Where a pulse is `distance` px along a trace, and the direction it runs in there.
 function pointAt(trace, distance) {
   const d = Math.max(0, Math.min(trace.length, distance));
   let i = 1;
@@ -289,8 +308,27 @@ function pointAt(trace, distance) {
   const [x1, y1] = trace.points[i];
   const span = trace.at[i] - trace.at[i - 1] || 1;
   const t = (d - trace.at[i - 1]) / span;
-  return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t];
+  return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, (x1 - x0) / span, (y1 - y0) / span];
 }
+
+// The pads along one side of a chip or a port, from the body's edge out to the pin point,
+// where the trace starts. A pair's pin is two thin ones, a line on each, and between two
+// pairs stands the ground pin that keeps them apart: a short pad with no trace, drawn only.
+function drawPads(b, part, { out, pins }) {
+  const pad = ([px, py], aside, wide, long, back) => {
+    const [cx, cy] = [px * CELL - out[0] * CELL * back + (out[0] ? 0 : aside), py * CELL - out[1] * CELL * back + (out[0] ? aside : 0)];
+    const [pw, ph] = out[0] ? [long, wide] : [wide, long];
+    b.fillRect(cx - pw / 2, cy - ph / 2, pw, ph);
+  };
+  const along = out[0] ? 1 : 0;
+  const paired = pins.filter((pin) => isPaired(part, pin)).sort((p, q) => p[along] - q[along]);
+  for (const pin of pins) if (!paired.includes(pin)) pad(pin, 0, 4, CELL, 0.5);
+  paired.forEach((pin, i) => {
+    for (const side of [-1, 1]) pad(pin, (side * PAIR_GAP) / 2, 2.2, CELL, 0.5);
+    if (i && pin[along] - paired[i - 1][along] === 2) pad(pin, -CELL, 2.4, CELL * 0.56, 0.72);
+  });
+}
+const isPaired = (part, [x, y]) => Boolean(part.pairs) && part.pairs.some((pin) => pin[0] === x && pin[1] === y);
 
 // A rounded box's path (arcTo, as older browsers have no roundRect).
 function roundedBox(b, x, y, w, h, r) {
@@ -306,7 +344,7 @@ function roundedBox(b, x, y, w, h, r) {
 // A connector on the board's edge (portRow): its metal shell from above, with the lip that
 // faces off the board, the tabs that hold it down and the pins behind it.
 function drawPort(b, part) {
-  const { out, pins } = part.sides[0];
+  const { out } = part.sides[0];
   // Drawn as if on the top edge, then turned if it is on the left: d runs in from the
   // edge, a along it.
   const box = (a, d, along, deep) => (out[1]
@@ -317,10 +355,7 @@ function drawPort(b, part) {
   b.fillStyle = `rgba(${INK.gold}, 0.5)`;
   for (const d of [deep * 0.3, deep * 0.7]) for (const a of [-5, wide]) b.fillRect(...box(a, d - 6, 5, 12));
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
-  for (const [px, py] of pins) {
-    const [pw, ph] = out[0] ? [CELL, 4] : [4, CELL];
-    b.fillRect(px * CELL - out[0] * CELL * 0.5 - pw / 2, py * CELL - out[1] * CELL * 0.5 - ph / 2, pw, ph);
-  }
+  drawPads(b, part, part.sides[0]);
   b.fillStyle = `rgba(${INK.pour}, 0.95)`;
   b.fillRect(...box(0, 0, wide, deep));
   b.strokeStyle = `rgba(${INK.path}, 0.85)`;
@@ -632,6 +667,21 @@ function drawSeries(b, part) {
   b.fill();
 }
 
+// The coupling capacitors on a port's pairs (portRow): one on each half of every pair.
+function drawCoupling(b, part) {
+  const [{ out: [dx], pins }, { pins: far }] = part.sides;
+  const box = (x, y, along, across) => (dx ? [x - along / 2, y - across / 2, along, across] : [x - across / 2, y - along / 2, across, along]);
+  pins.forEach(([px, py], i) => {
+    for (const aside of [-PAIR_GAP, PAIR_GAP]) {
+      const ends = [[px, py], far[i]].map(([x, y]) => [x * CELL + (dx ? 0 : aside), y * CELL + (dx ? aside : 0)]);
+      b.fillStyle = `rgba(${INK.pour}, 1)`;
+      b.fillRect(...box((ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2, 18, 6));
+      b.fillStyle = `rgba(${INK.path}, 0.75)`;
+      for (const [x, y] of ends) b.fillRect(...box(x, y, 5, 6));
+    }
+  });
+}
+
 function drawPart(b, part) {
   if (part.kind === 'port') {
     drawPort(b, part);
@@ -702,8 +752,8 @@ function drawPart(b, part) {
     b.fillText(part.value, x + w / 2 - dx * 2, y + h / 2 - dy * 2);
     return;
   }
-  if (part.type === 'series') {
-    drawSeries(b, part);
+  if (part.type === 'series' || part.type === 'coupling') {
+    (part.type === 'series' ? drawSeries : drawCoupling)(b, part);
     return;
   }
   if (part.kind === 'passive') {
@@ -795,13 +845,7 @@ function drawPart(b, part) {
   b.strokeRect(x, y, w, h);
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
   for (const side of part.sides) {
-    for (const [px, py] of side.pins) {
-      // A pad from the body edge out to the pin point, where its trace starts.
-      const cx = px * CELL - side.out[0] * CELL * 0.5;
-      const cy = py * CELL - side.out[1] * CELL * 0.5;
-      const [pw, ph] = side.out[0] ? [CELL, 4] : [4, CELL];
-      b.fillRect(cx - pw / 2, cy - ph / 2, pw, ph);
-    }
+    drawPads(b, part, side);
     // A medium quad package (8 cells or more a side) is fine-pitch, like a real LQFP
     // (owner request, October 17, 2026: more pins to match its size): a shorter pad
     // between each two neighbouring pins, a no-connect pin with no trace, drawn only.
@@ -809,7 +853,7 @@ function drawPart(b, part) {
       const along = side.out[0] ? 1 : 0;
       const pins = [...side.pins].sort((p, q) => p[along] - q[along]);
       for (let i = 1; i < pins.length; i += 1) {
-        if (pins[i][along] - pins[i - 1][along] !== 1) continue;
+        if (pins[i][along] - pins[i - 1][along] !== 1 || isPaired(part, pins[i]) || isPaired(part, pins[i - 1])) continue;
         const mx = ((pins[i][0] + pins[i - 1][0]) / 2) * CELL - side.out[0] * CELL * 0.72;
         const my = ((pins[i][1] + pins[i - 1][1]) / 2) * CELL - side.out[1] * CELL * 0.72;
         const [nw, nh] = side.out[0] ? [CELL * 0.56, 2.4] : [2.4, CELL * 0.56];
@@ -867,13 +911,13 @@ const MAX_TRAIN = 5;
 // request, October 16, 2026: bursts as well as single bits, with some logic to them):
 // an answer back on the bus the data came by is a single acknowledging beat; a wide
 // parallel bus moves data in bursts of two to four beats, as memory does; a narrow
-// serial link streams a longer run of bits; anything else sends one to three. Now and
-// then any of them sends a single beat (a status word, a poll).
+// serial link, or one that runs in pairs, streams a longer run of bits; anything else sends
+// one to three. Now and then any of them sends a single beat (a status word, a poll).
 function burstFor(link, ack) {
   if (ack || random() < 0.2) return 1;
   const width = link.lines.length;
   if (width >= 6) return 2 + Math.floor(random() * 3);
-  if (width <= 2) return 2 + Math.floor(random() * 4);
+  if (width <= 2 || link.lines[0].pair) return 2 + Math.floor(random() * 4);
   return 1 + Math.floor(random() * 3);
 }
 
@@ -1010,13 +1054,16 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
   };
 
   // Starts a chain on this link. What stands behind a port has nothing to say of its own,
-  // so there it starts a step further back, at the port or the chip, and comes through.
+  // so there it starts further back, at the port or the chip, and comes through.
   function begin(link, forward) {
     if (!allowed(link, forward)) return false;
-    const from = forward ? link.a : link.b;
-    const before = from && from.through ? byPart.get(from).find((o) => o.link !== link) : null;
-    if (from && from.through && !before) return false;
-    const [first, way] = before ? [before.link, !before.forward] : [link, forward];
+    let [first, way] = [link, forward];
+    const source = () => (way ? first.a : first.b);
+    while (source() && source().through) {
+      const before = byPart.get(source()).find((o) => o.link !== first);
+      if (!before) return false;
+      [first, way] = [before.link, !before.forward];
+    }
     return send(first, way, 0, toneColour(first.lines[0]), null);
   }
 
@@ -1650,7 +1697,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           b.beginPath();
           for (const trace of traces) {
             if (trace.tone !== tone || trace.width !== wide || trace.inside) continue;
-            trace.points.forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
+            for (const line of trace.halves || [trace.points]) line.forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
           }
           b.stroke();
         }
@@ -1711,7 +1758,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         });
         const all = [...links.values()];
         const seen = (link) => link.lines.some(inView);
-        const netsInView = all.filter((link) => seen(link) && link.a.type !== 'series').length; // a bus with a row of resistors on it is still one
+        const netsInView = all.filter((link) => seen(link) && link.a.kind !== 'row').length; // a bus with a row of resistors or capacitors on it is still one
         // About two chains of transfers going for every three nets in view: busy, with room
         // left for the quiet lines (makeAmbient) to show.
         traffic = makeTraffic(all, { target: Math.max(7, Math.min(42, Math.round(netsInView * 1.15))), visible: seen });
@@ -1732,14 +1779,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
       function savePulses() {
         if (!context.canvas.isConnected || !traces.length) return;
         writeJson(sessionStore(), SESSION_KEYS.bgPulses, {
-          v: 7, seed, w: boardW, h: boardH, at: Date.now(),
+          v: 8, seed, w: boardW, h: boardH, at: Date.now(),
           ...traffic.snapshot(),
           a: ambient.snapshot(),
         });
       }
       function restorePulses() {
         const data = readJson(sessionStore(), SESSION_KEYS.bgPulses);
-        if (!data || data.v !== 7 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
+        if (!data || data.v !== 8 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
         traffic.restore(data);
         ambient.restore(data.a);
         // Move everything on by the time the page change took (at most two seconds), so
@@ -1861,10 +1908,16 @@ export function startCircuit({ still = false, resume = false } = {}) {
               for (let k = tail; k >= 0; k -= 1) {
                 const d = pulse.d - k * TAIL_GAP;
                 if (d < 0 || d > pulse.trace.length) continue;
-                const [x, y] = pointAt(pulse.trace, pulse.inward ? pulse.trace.length - d : d);
+                const [x, y, dx, dy] = pointAt(pulse.trace, pulse.inward ? pulse.trace.length - d : d);
                 const a = (1 - k / (tail + 1)) * strength;
-                const r = k === 0 ? 2.2 : 1.4;
                 ctx.fillStyle = `rgba(${pulse.color}, ${a.toFixed(3)})`;
+                if (pulse.trace.pair) {
+                  // One signal, on both lines of the pair at once.
+                  const r = k === 0 ? 1.5 : 1;
+                  for (const side of [-PAIR_GAP / 2, PAIR_GAP / 2]) ctx.fillRect(x - dy * side - r, y + dx * side - r, r * 2, r * 2);
+                  continue;
+                }
+                const r = k === 0 ? 2.2 : 1.4;
                 ctx.fillRect(x - r, y - r, r * 2, r * 2);
               }
             }
