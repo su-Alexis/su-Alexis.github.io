@@ -41,6 +41,9 @@ function walk(points) {
   return { cells, crossings };
 }
 
+// A drive in an M.2 socket lies over the board: its chips and lines are on its own card.
+const onCard = (trace) => Boolean(trace.chip.onCard || (trace.end && trace.end.onCard));
+
 const pinsOf = (part) => part.sides.flatMap((side) => side.pins.map((pin) => `${pin}`));
 const SIZES = [[160, 90], [38, 82], [96, 60], [256, 144]];
 const boards = SIZES.flatMap(([cols, rows]) => Array.from({ length: 6 }, () => ({ cols, rows, ...planBoard(cols, rows, 20) })));
@@ -79,7 +82,7 @@ test('traces never share a point or a crossing, and never run through a part, po
           if (!['qfp', 'soic', 'bga', 'port', 'slot', 'ribbon'].includes(c.kind) && !['crystal', 'fet', 'coil', 'can', 'cell', 'button', 'bulk', 'series', 'coupling', 'fuse', 'diode', 'shunt', 'reg'].includes(c.type)) continue;
           assert.ok(!(x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1), `point ${cell} inside a chip`);
         }
-        assert.ok(!copper.has(cell), `point ${cell} inside the pour`);
+        assert.ok(onCard(trace) || !copper.has(cell), `point ${cell} inside the pour`);
         for (const [hx, hy] of holes) assert.ok(Math.abs(x - hx) > 2 || Math.abs(y - hy) > 2, `point ${cell} on a hole`);
       }
       for (const crossing of crossings) {
@@ -448,7 +451,7 @@ test('capacitors sit right against the chips they steady, or in a bank between s
 test('there are enough small parts for a real board, and no big chip goes without capacitors', () => {
   const total = { chips: 0, caps: 0, resistors: 0, big: 0, bare: 0 };
   for (const board of desktops) {
-    const chips = board.chips.filter((part) => ['qfp', 'soic', 'bga'].includes(part.kind));
+    const chips = board.chips.filter((part) => ['qfp', 'soic', 'bga'].includes(part.kind) && !part.onCard);
     const caps = board.chips.filter((part) => ['cap', 'bulk', 'can'].includes(part.type));
     total.chips += chips.length;
     total.caps += caps.length;
@@ -574,7 +577,7 @@ test('chip names are used once, bar one repeated block, and test points end live
   let points = 0;
   for (const board of [...desktops, ...boards]) {
     const names = new Map();
-    for (const part of board.chips.filter((c) => c.kind !== 'passive')) {
+    for (const part of board.chips.filter((c) => c.kind !== 'passive' && !c.onCard)) {
       assert.ok(part.label, `${part.kind} has a name`);
       names.set(part.label, (names.get(part.label) || 0) + 1);
     }
@@ -981,7 +984,7 @@ const narrowBoards = Array.from({ length: 12 }, (_, i) => ({ cols: 64, rows: 95,
 const linesFrom = (board, a, b) => board.traces.filter((t) => t.chip === a && t.end === b);
 const named = (board, label) => board.chips.find((part) => part.label === label);
 // The rows of coupling capacitors behind the ports (the slots have some of their own).
-const portRows = (board) => typed(board, 'coupling').filter((row) => board.traces.some((t) => t.end === row && t.chip.through));
+const portRows = (board) => typed(board, 'coupling').filter((row) => !row.onCard && board.traces.some((t) => t.end === row && t.chip.through));
 // The bundles from a port to the chip that runs it, in order, through whatever is between.
 function portSteps(board, port) {
   const steps = [];
@@ -1092,15 +1095,16 @@ const farEnd = (t) => t.points[t.points.length - 1];
 
 test('a card slot has pairs of its own out to it and back, the ones out through capacitors by the chip', () => {
   const seen = {};
-  for (const board of edgeBoards) {
-    const { where } = board;
+  for (const board of [...desktops, ...edgeBoards]) {
+    const { where = 'desktop' } = board;
     const slots = board.chips.filter((part) => part.type === 'pcie' || part.type === 'm2');
     assert.ok(slots.length <= 2 && new Set(slots.map((slot) => slot.label)).size === slots.length, `one or two, ${where}`);
     const onTop = board.chips.find((part) => part.kind === 'port').sides[0].out[1] === 1;
     for (const slot of slots) {
       seen[slot.label] = (seen[slot.label] || 0) + 1;
       const into = board.traces.filter((t) => t.end === slot);
-      assert.ok(board.traces.every((t) => t.chip !== slot) && into.every((t) => t.pair), `paired lines and nothing else, ${where}`);
+      // (An M.2 slot's go on to the drive in it: the next test.)
+      assert.ok(board.traces.every((t) => t.chip !== slot || onCard(t)) && into.every((t) => t.pair), `paired lines and nothing else, ${where}`);
       const rows = [...new Set(into.map((t) => t.chip).filter((part) => part.type === 'coupling'))];
       const back = into.filter((t) => t.chip.type !== 'coupling');
       assert.equal(rows.length, 1, `one row of capacitors, ${where}`);
@@ -1116,14 +1120,15 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
       // A card's own sockets have to line up with the ports: it runs in from their edge.
       if (slot.type === 'pcie') assert.equal(long(slot), onTop ? 1 : 0, `square to the ports' edge, ${where}`);
     }
-    // An M.2 card lies flat: nothing under it but copper, and a post holds its far end.
+    // An M.2 card lies flat: nothing under it but copper, and a post holds its far end. The
+    // only parts and lines there are its own.
     assert.equal(board.cards.length, slots.filter((slot) => slot.type === 'm2').length);
     const under = (card, [x, y]) => x >= card.x0 && x <= card.x1 && y >= card.y0 && y <= card.y1;
     for (const card of board.cards) {
-      for (const part of board.chips) assert.ok(part.x1 < card.x0 || part.x0 > card.x1 || part.y1 < card.y0 || part.y0 > card.y1, `no ${part.kind} under a card, ${where}`);
-      for (const t of board.traces) assert.ok(!t.points.some((point) => under(card, point)), `no line under a card, ${where}`);
+      for (const part of board.chips.filter((one) => !one.onCard)) assert.ok(part.x1 < card.x0 || part.x0 > card.x1 || part.y1 < card.y0 || part.y0 > card.y1, `no ${part.kind} under a card, ${where}`);
+      for (const t of board.traces.filter((one) => !onCard(one))) assert.ok(!t.points.some((point) => under(card, point)), `no line under a card, ${where}`);
       const copper = board.pours.filter((point) => under(card, point)).length;
-      assert.ok(copper > (card.x1 - card.x0) * (card.y1 - card.y0) * 0.6, `on solid copper, ${where}`);
+      assert.ok(copper > (card.x1 - card.x0) * (card.y1 - card.y0) * 0.85, `on solid copper, ${where}`);
       assert.ok(card.posts.length && card.posts.every((post) => under(card, post.at)), `a post at its end, ${where}`);
       for (const { text } of card.posts) assert.ok(board.print.texts.some((one) => one.text === text), `its size by the post, ${where}`);
     }
@@ -1132,25 +1137,71 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
   for (const board of roomyBoards) assert.ok(board.chips.some((part) => part.type === 'pcie' || part.type === 'm2'), `on every full-size board, ${board.where}`);
 });
 
+// Owner request, December 25, 2026: an empty M.2 slot looked odd, so there is a drive in it.
+test('an M.2 slot has a drive in it, whose controller takes what is sent and has memory behind it', () => {
+  const lengths = new Set();
+  let drives = 0;
+  for (const board of [...desktops, ...edgeBoards]) {
+    const own = board.chips.filter((part) => part.onCard);
+    if (!board.cards.length) assert.equal(own.length, 0);
+    for (const card of board.cards) {
+      drives += 1;
+      const { drive, out, posts, name } = card;
+      const slot = typed(board, 'm2')[0];
+      lengths.add(posts[0].text);
+      const inDrive = (part) => part.x0 > drive.x0 - 1 && part.x1 < drive.x1 + 1 && part.y0 > drive.y0 - 1 && part.y1 < drive.y1 + 1;
+      assert.ok(own.every(inDrive), 'all of it on the card');
+      for (const t of board.traces.filter(onCard)) assert.ok(t.points.every(([x, y]) => x >= drive.x0 && x <= drive.x1 && y >= drive.y0 && y <= drive.y1), 'and its lines');
+      // The screw is at the far end of the drive, and no post is hidden under it.
+      const along = ([x, y]) => x * out[0] + y * out[1];
+      const end = Math.max(along([drive.x0, drive.y0]), along([drive.x1, drive.y1]));
+      assert.ok(along(posts[0].at) === end && posts.every((post) => along(post.at) >= end), 'its screw, then any post for a longer one');
+      const [ctrl] = own.filter((part) => part.label === 'CTRL');
+      const [caps] = own.filter((part) => part.type === 'coupling');
+      const nands = own.filter((part) => part.label === 'NAND');
+      assert.ok(ctrl && caps && nands.length === (posts[0].text === '2242' ? 2 : 1) && own.length === 2 + nands.length, 'a controller, capacitors and memory');
+      // Straight on through the socket, on the same pairs both ways.
+      const [sent, got] = [linesFrom(board, slot, ctrl), linesFrom(board, slot, caps)];
+      assert.ok(sent.length === 2 && sent.every((t) => t.pair && t.toward === ctrl), 'in to the controller');
+      assert.ok(got.length === 2 && got.every((t) => t.toward === slot) && linesFrom(board, caps, ctrl).every((t) => t.pair && t.toward === caps), 'back out through the capacitors');
+      const before = board.traces.filter((t) => t.end === slot);
+      const lanesOf = (list) => list.map((t) => t.lane).sort().join();
+      assert.equal(lanesOf(before.filter((t) => t.toward === slot)), lanesOf(sent));
+      assert.equal(lanesOf(before.filter((t) => t.toward !== slot)), lanesOf(got));
+      assert.equal(new Set([...before, ...sent, ...got].map((t) => t.tone)).size, 1, 'one net, one colour');
+      for (const nand of nands) assert.ok(linesFrom(board, ctrl, nand).length >= 3, 'its memory on a bus');
+      assert.ok(own.every((part) => !part.ref), 'none of it is in the board\'s own numbering');
+      assert.ok(board.print.texts.some((one) => one.text === name.text), 'its name on it');
+    }
+  }
+  assert.ok(drives >= 5 && lengths.size === 2, `both lengths (${drives} drives, ${[...lengths]})`);
+});
+
 test('a slot\'s data goes out on its own pairs and comes back on the others', () => {
-  const moved = { out: 0, back: 0 };
-  for (const board of roomyBoards) {
+  const moved = { out: 0, back: 0, in: 0, written: 0 };
+  for (const board of [...roomyBoards, ...desktops]) {
     const links = linksOf(board);
     const traffic = makeTraffic(links, { target: 12 });
     for (let t = 0; t < 40 * 20; t += 1) traffic.tick(0.05);
-    for (const { from, to } of traffic.log) {
+    for (const { from, to, cause } of traffic.log) {
       if (to.type === 'pcie' || to.type === 'm2') {
-        assert.equal(from.type, 'coupling', 'out through the capacitors');
+        assert.equal(from.type, 'coupling', 'through the capacitors by whichever end sends it');
         moved.out += 1;
       }
-      if (from.type === 'pcie' || from.type === 'm2') {
+      if (from.type === 'pcie') {
         assert.equal(to.kind, 'qfp', 'straight back to the chip');
         moved.back += 1;
       }
+      // What comes into an M.2 slot from one side goes on out of the other.
+      if (from.type === 'm2') {
+        assert.ok(cause.to === from && Boolean(cause.from.onCard) !== Boolean(to.onCard), 'through to the other side');
+        moved[to.onCard ? 'in' : 'back'] += 1;
+      }
+      if (to.label === 'NAND') moved.written += 1;
       if (from.label === 'LCD' || to.label === 'CAM') assert.fail('a screen sends nothing, a camera is sent nothing');
     }
   }
-  assert.ok(moved.out > 5 && moved.back > 5, JSON.stringify(moved));
+  assert.ok(Object.values(moved).every((n) => n > 5), JSON.stringify(moved));
 });
 
 test('disks plug in at the edge, each on a pair out and a pair back to one chip', () => {
@@ -1495,7 +1546,8 @@ test('every part has a number of its own, by kind, counted in reading order', ()
   const LETTER = {
     res: 'R', shunt: 'R', cap: 'C', coupling: 'C', can: 'C', bulk: 'C', led: 'D', guard: 'D', diode: 'D', crystal: 'Y', coil: 'L', bead: 'FB', fuse: 'F', fet: 'Q', reg: 'U', plug: 'J', cell: 'BT', button: 'SW', magnetics: 'T', atx: 'J', fan: 'J',
   };
-  for (const { chips } of printed) {
+  for (const board of printed) {
+    const chips = board.chips.filter((part) => !part.onCard);
     assert.equal(new Set(chips.map((part) => part.ref)).size, chips.length, 'no two alike');
     const last = {};
     const band = (part) => Math.floor((part.y0 + part.y1) / 2 / 12);
@@ -1757,10 +1809,11 @@ test('chip dots light up and go out at random, and data arriving sets a burst go
   const board = planBoard(192, 108, 28, 7, { cols: 192, rows: 108 });
   const hero = board.chips.find((c) => c.kind === 'bga');
   assert.ok(chipDots(hero).length > 100, 'the processor has its ball grid');
-  // Quad packages: 7x7 thermal vias on a medium one (8+ cells a side), 3x3 on a small one.
+  // Quad packages: 7 thermal vias along a side of 8 cells or more, 3 along a shorter one.
   for (const part of board.chips.filter((c) => c.kind === 'qfp')) {
-    const medium = Math.min(part.x1 - part.x0, part.y1 - part.y0) >= 8;
-    assert.equal(chipDots(part).length, medium ? 49 : 9, `${part.label} (${part.x1 - part.x0} cells)`);
+    const [nx, ny] = [part.x1 - part.x0, part.y1 - part.y0].map((side) => (side >= 8 ? 7 : 3));
+    assert.equal(chipDots(part).length, nx * ny, `${part.label} (${part.x1 - part.x0} cells)`);
+    assert.ok(chipDots(part).every(([x, y]) => x > part.x0 * PX && x < part.x1 * PX && y > part.y0 * PX && y < part.y1 * PX), 'all of them on it');
   }
   assert.ok(board.chips.some((c) => c.kind === 'qfp' && c.x1 - c.x0 >= 8), 'a medium one to check');
   const lights = makeLights(board.chips);

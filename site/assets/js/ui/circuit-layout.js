@@ -390,8 +390,11 @@ export const SLOTS = Object.freeze({
 const SLOT_DEEP = 3; // cells across a slot
 const SLOT_HOSTS = ['SoC', 'FPGA', 'WAFF-1']; // chips that run them, if one of these names is left
 // The cards an M.2 socket takes, by how far off the post is that holds the far end down: the
-// name says how wide and how long the card is, in millimetres (22 by 30, 22 by 42).
-const CARDS = Object.freeze([['2230', 14], ['2242', 20]]);
+// name says how wide and how long the card is, in millimetres (22 by 30, 22 by 42), at 2 mm to
+// a cell. There is always a drive in it (plugIn; owner request, December 25, 2026: an empty
+// one looked odd), the shorter kind 42% of the time where either would fit.
+const CARDS = Object.freeze([['2230', 15], ['2242', 21]]);
+const DRIVE = 'WAFF-SSD 42GB'; // printed on it; invented, like the name plate
 const RIBBONS = ['LCD', 'CAM', 'KBD']; // what a ribbon cable goes to (ribbon)
 // The main power plug (mainPower), pin by pin along its inner row: the supplies, each on a
 // copper area of its own, and between them the line that switches the supply on (PS_ON) and
@@ -1698,6 +1701,14 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   // Each pair remembers its place in the bundle (`lane`), so data can go through a part and
   // out the other side on the same ones (makeTraffic).
   function wirePairs(a, pinsA, b, pinsB, out) {
+    const bus = wireAcross(a, pinsA, b, pinsB, out);
+    for (const trace of bus) trace.pair = true;
+    for (const [part, pins] of [[a, pinsA], [b, pinsB]]) part.pairs = [...(part.pairs || []), ...pins];
+    return bus;
+  }
+
+  // The same laying for single lines side by side.
+  function wireAcross(a, pinsA, b, pinsB, out) {
     const bus = [];
     pinsA.forEach((from, i) => {
       const to = pinsB[i];
@@ -1710,10 +1721,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       claimTrace(grid, cells);
       const trace = addTrace(cells, a, b, false, bus);
       trace.lane = i;
-      trace.pair = true;
       bus.push(trace);
     });
-    for (const [part, pins] of [[a, pinsA], [b, pinsB]]) part.pairs = [...(part.pairs || []), ...pins];
     traces.push(...bus);
     return bus;
   }
@@ -1918,9 +1927,16 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
 
   function laySlot(host, { name, spec, at, out, lanes, reach, v0, near, far, card }) {
     const pins = (u, list) => list.map((v) => at(u, v));
+    if (card) {
+      // Room for the card, on solid copper with some to spare round it.
+      const rim = boxOf([at(card.from, v0 - PLATE_MARGIN), at(card.to + PLATE_MARGIN + 1, v0 + spec.long + PLATE_MARGIN)]);
+      reserve(rim.x0, rim.y0, rim.x1, rim.y1);
+    }
     const slot = {
       kind: 'slot', type: spec.type, fixed: true, ...boxOf([at(near, v0), at(far, v0 + spec.long)]),
-      sides: [{ out: scale(out, -1), pins: pins(reach, lanes) }], label: '',
+      sides: [{ out: scale(out, -1), pins: pins(reach, lanes) }, ...(card ? [{ out, pins: pins(card.from, lanes) }] : [])], label: '',
+      // Data goes straight through it to a card.
+      through: Boolean(card),
       // Its notch, for drawing it: which end that is nearer, and how far along from there, px.
       notch: at(near, v0), key: (spec.type === 'pcie' ? 6.5 : 2.5) * CELL,
     };
@@ -1937,15 +1953,66 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     buses.forEach((bus, i) => bus.forEach((trace) => {
       trace.net = buses[0]; // one colour for all of the slot's
       trace.toward = i === 2 ? host : trace.end; // each pair only ever runs one way
+      if (i === 2) trace.lane += half; // so that what comes through the slot goes on on its own pairs
     }));
-    if (!card) return;
-    // Room for the card, on solid copper, with a post for each length it can be.
-    const box = boxOf([at(card.from, v0), at(card.to, v0 + spec.long)]);
-    const rim = boxOf([at(card.from, v0 - PLATE_MARGIN), at(card.to + PLATE_MARGIN + 1, v0 + spec.long + PLATE_MARGIN)]);
-    for (let x = rim.x0; x <= rim.x1; x += 1) for (let y = rim.y0; y <= rim.y1; y += 1) if (grid.get(x, y) === FREE) grid.set(x, y, KEEP);
-    reserve(box.x0, box.y0, box.x1, box.y1);
-    const middle = v0 + spec.long / 2;
-    cards.push({ ...box, out, posts: card.lengths.map(([text, long]) => ({ text, at: at(card.from + long, middle), side: turn90(out, 1) })) });
+    if (card) plugIn(slot, { at, out, sent, got, v0, long: spec.long, card, net: buses[0] });
+  }
+
+  // The drive in an M.2 socket (owner request, December 25, 2026): a small board of its own
+  // lying over this one, its edge in the socket and its far end under a screw. What the host
+  // sends comes in on its pairs to the drive's controller, which writes it to the memory
+  // behind it, and what it reads goes back on the other pairs, through the capacitors that
+  // are on the card for those. Its parts are real ones as far as the data goes, only marked
+  // `onCard`: they are no part of the main board's numbering or print. `k`: cells along the card.
+  function plugIn(slot, { at, out, sent, got, v0, long, card, net }) {
+    const { lengths, from } = card;
+    const [[, length], ...longer] = lengths.length > 1 && random() < 0.42 ? lengths : lengths.slice(-1);
+    const across = (k, list) => list.map((v) => at(from + k, v0 + v));
+    const lanes = [...sent, ...got].map((v) => v - v0).sort((a, b) => a - b);
+    const chip = (kind, label, a, b, v1, v2, sides) => {
+      const part = { kind, ...boxOf([at(from + a, v0 + v1), at(from + b, v0 + v2)]), sides, label, fixed: true, onCard: true };
+      parts.push(part);
+      claimPart(grid, part);
+      return part;
+    };
+    const back = scale(out, -1);
+    const big = length > 18;
+    const deep = big ? 4 : 3; // of the controller
+    const rear = 5 + deep + 1; // where its pins to the memory are
+    const front = rear + (big ? 3 : 2); // where the memory's are
+    // One memory chip on the short card, two side by side on the long one.
+    const memory = big ? [[1, 5, [2, 3, 4], [2, 3, 4]], [6, 10, [6, 7, 8], [7, 8, 9]]] : [[1, 9, [3, 4, 5, 6, 7], [3, 4, 5, 6, 7]]];
+    const caps = couplingRow(at, from + 1, got, out);
+    caps.onCard = true;
+    const controller = chip('qfp', 'CTRL', 5, 5 + deep, 1, 9, [
+      { out: back, pins: across(4, lanes) },
+      { out, pins: across(rear, memory.flatMap(([, , pins]) => pins)) },
+    ]);
+    const half = sent.length;
+    const offs = (list) => list.map((v) => v - v0);
+    const buses = [
+      wirePairs(slot, across(0, offs(sent)), controller, across(4, offs(sent)), out),
+      wirePairs(slot, across(0, offs(got)), caps, caps.sides[0].pins, out),
+      wirePairs(caps, caps.sides[1].pins, controller, across(4, offs(got)), out),
+    ];
+    buses.forEach((bus, i) => bus.forEach((trace) => {
+      trace.net = net; // the same lines still, so the same colour
+      trace.toward = i ? trace.chip : controller;
+      if (i) trace.lane += half;
+    }));
+    for (const [v1, v2, pins, ends] of memory) {
+      const nand = chip('soic', 'NAND', front + 1, front + (big ? 5 : 3), v1, v2, [{ out: back, pins: across(front, ends) }]);
+      wireAcross(controller, across(rear, pins), nand, across(front, ends), out);
+    }
+    // The posts to be seen: the one its screw goes in, and any for longer cards beyond it.
+    const post = ([text, k]) => ({ text, at: at(from + k, v0 + long / 2), side: turn90(out, 1) });
+    const used = lengths.find(([, k]) => k === length);
+    cards.push({
+      ...boxOf([at(from, v0), at(card.to, v0 + long)]), out, notch: slot.notch, key: slot.key,
+      drive: boxOf([at(from, v0), at(from + length, v0 + long)]),
+      name: { text: DRIVE, at: at(from + length / 2 - 0.5, v0 + long - 1), turned: out[1] !== 0 },
+      posts: [used, ...longer].map(post),
+    });
   }
 
   // The disks' sockets (owner request, December 25, 2026): one or two SATA ports flush with
@@ -2065,17 +2132,10 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       const chip = makeChip(corner[0], corner[1], size, size, true);
       addPart(chip);
       chip.port = socket;
-      const bus = [];
-      for (let i = 1; i < size; i += 1) {
-        const [from, to] = [at(u0 + 3, c0 - shift + i), at(u2 - 1, c0 + i)];
-        const turn = Math.floor((gap - Math.abs(shift)) / 2);
-        const cells = cellsOf([from, at(u0 + 3 + turn, c0 - shift + i), at(u0 + 3 + turn + Math.abs(shift), c0 + i), to].filter((cell, k, all) => !k || !same(cell, all[k - 1])));
-        claimTrace(grid, cells);
-        bus.push(addTrace(cells, socket, chip, false, bus));
-      }
+      const lines = Array.from({ length: size - 1 }, (_, i) => c0 + 1 + i);
+      const bus = wireAcross(socket, lines.map((v) => at(u0 + 3, v - shift)), chip, lines.map((v) => at(u2 - 1, v)), into);
       const toward = { LCD: socket, CAM: chip }[socket.label];
       if (toward) for (const trace of bus) trace.toward = toward;
-      traces.push(...bus);
       return true;
     }
     return false;
@@ -2428,7 +2488,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   // goes first: its crystal, then a row of status lights on a chip or two, then its
   // decoupling. MKb<3 keeps its own rules.
   function finish(group) {
-    const chips = group.filter((part) => !part.hero && !part.through && (part.kind === 'qfp' || part.kind === 'soic'));
+    const chips = group.filter((part) => !part.hero && !part.through && !part.onCard && (part.kind === 'qfp' || part.kind === 'soic'));
     const clocked = chips.filter((part) => CLOCKED.has(part.label)).sort((a, b) => (b.label === 'PCH') - (a.label === 'PCH'));
     for (const part of clocked) if (crystalNumber < crystals && !part.clock) addCrystal(part);
     for (const part of shuffle(chips.filter((chip) => chip.kind === 'qfp'))) {
@@ -2887,7 +2947,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
 
   // 3: capacitor banks by the big chips, then smaller chips in the gaps, each wired as it
   // lands.
-  for (const part of parts.filter((p) => p.kind === 'qfp' && (p.x1 - p.x0 >= BIG_PACKAGE || p.label === CONTROLLER))) {
+  for (const part of parts.filter((p) => p.kind === 'qfp' && !p.onCard && (p.x1 - p.x0 >= BIG_PACKAGE || p.label === CONTROLLER))) {
     if (random() < (part.label === CONTROLLER ? 0.9 : 0.4)) bank(part, 'bulk', randInt(2, 4));
     if (random() < 0.7) bank(part, 'cap', randInt(3, 6));
   }
@@ -2912,6 +2972,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   // Copper pour: every free point at least a cell clear of everything else, as one
   // sheet around the parts and traces; specks too small to read as copper stay bare.
   // Stitching vias sit on a regular grid inside it.
+  // (A drive's chips and lines are on its own card, over the sheet: it runs on under them.)
+  for (const { x0, y0, x1, y1 } of cards) for (let x = x0; x <= x1; x += 1) for (let y = y0; y <= y1; y += 1) grid.set(x, y, FREE);
   const inPour = new Uint8Array(grid.point.length);
   const clear = (x, y) => {
     for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) if (grid.get(x + dx, y + dy) !== FREE) return false;
@@ -2999,8 +3061,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   }
   heroColours(kept.find((part) => part.hero), traces);
   for (const trace of traces) trace.width = widthOf(trace);
-  numberParts(kept);
-  const print = printBoard(grid, { chips: kept, traces, holes, vias: [...stitches, ...edgeVias], reserved, plate, voltages, cards });
+  const own = kept.filter((part) => !part.onCard); // what the main board itself numbers and prints
+  numberParts(own);
+  const print = printBoard(grid, { chips: own, traces, holes, vias: [...stitches, ...edgeVias], reserved, plate, voltages, cards });
   return { chips: kept, traces, pours, chamfers, stitches, edgeVias, areas, holes, fiducials, cards, print };
 }
 
@@ -3147,16 +3210,19 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltage
     }
   }
 
-  // Where an M.2 card lies: its outline, and by each post the size of card it is for.
-  for (const { x0, y0, x1, y1, out, posts } of cards) {
+  // Where an M.2 card lies: its outline, and past each post the size of card it is for. The
+  // drive's own name is on the drive, along the side its chips leave free.
+  for (const { x0, y0, x1, y1, out, posts, name } of cards) {
     const [a, b, c, d] = [x0, y0, x1, y1].map((v) => v * CELL);
     const ends = out[0] ? [out[0] > 0 ? a : c, out[0] > 0 ? c : a] : [out[1] > 0 ? b : d, out[1] > 0 ? d : b];
     lines.push(out[0] ? [[ends[0], b], [ends[1], b], [ends[1], d], [ends[0], d]] : [[a, ends[0]], [a, ends[1]], [c, ends[1]], [c, ends[0]]]);
     for (const { text, at: [x, y], side } of posts) {
-      const [px, py] = add(scale([x, y], CELL), add(scale(side, 26), scale(out, -7)));
+      const [px, py] = add(scale([x, y], CELL), add(scale(side, 26), scale(out, 14)));
       texts.push({ text, x: px, y: py, size: PRINT_SIZE, turned: !side[0] });
       boxes.push({ x: px, y: py, w: 20, h: 20 });
     }
+    const [nx, ny] = scale(name.at, CELL);
+    texts.push({ text: name.text, x: nx, y: ny, size: PRINT_SIZE, turned: name.turned });
   }
 
   // The voltage each regulator makes, by its output, and each supply from the main plug.

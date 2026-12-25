@@ -144,22 +144,24 @@ export function chipDots(part) {
       }
     }
   } else if (part.kind === 'qfp') {
-    const { share, vias } = thermalPad(part);
-    const inset = Math.round(w * share);
-    for (let i = 1; i <= vias; i += 1) {
-      for (let j = 1; j <= vias; j += 1) dots.push([x + inset + ((w - inset * 2) * i) / (vias + 1), y + inset + ((h - inset * 2) * j) / (vias + 1)]);
+    const { inset, vias } = thermalPad(part);
+    // (A long, narrow one, like a drive's controller, has more of them along its length.)
+    const [nx, ny] = [w, h].map((side) => (side >= 8 * CELL ? 7 : vias));
+    for (let i = 1; i <= nx; i += 1) {
+      for (let j = 1; j <= ny; j += 1) dots.push([x + inset + ((w - inset * 2) * i) / (nx + 1), y + inset + ((h - inset * 2) * j) / (ny + 1)]);
     }
   }
   return dots;
 }
 
-// A quad package's thermal pad: its inset from the body edge, as a share of the body,
+// A quad package's thermal pad: its inset from the body edge, in pixels,
 // and its vias a side. A medium package (8 cells or more a side) has a bigger pad with
 // 7x7 vias (owner request, October 17, 2026: more glowing dots to match its size); a
 // small one 3x3.
 function thermalPad(part) {
-  const medium = Math.min(part.x1 - part.x0, part.y1 - part.y0) >= 8;
-  return medium ? { share: 0.22, vias: 7 } : { share: 0.28, vias: 3 };
+  const side = Math.min(part.x1 - part.x0, part.y1 - part.y0);
+  const [share, vias] = side >= 8 ? [0.22, 7] : [0.28, 3];
+  return { inset: Math.round(side * CELL * share), vias };
 }
 
 // The chips at work (owner request, October 15, 2026): their dots switch on and off in
@@ -562,6 +564,9 @@ function facing(b, part, draw) {
 function drawSlot(b, part) {
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
   drawPads(b, part, part.sides[0]);
+  // The contacts of the drive in it that carry data, on to where its lines begin.
+  b.fillStyle = `rgba(${INK.gold}, 0.6)`;
+  if (part.sides[1]) drawPads(b, part, part.sides[1]);
   facing(b, part, (long, deep) => {
     b.lineWidth = 1.2;
     b.strokeStyle = `rgba(${INK.path}, 0.8)`;
@@ -578,16 +583,13 @@ function drawSlot(b, part) {
       return;
     }
     if (part.type === 'm2') {
-      // A low bar: fine contacts along the back of it, and the slit the card goes in.
-      b.fillStyle = `rgba(${INK.path}, 0.55)`;
-      for (let x = 5; x < long - 3; x += 5) b.fillRect(x, -4, 2, 6);
+      // A low bar over the end of the drive (drawDrive), its spring contacts showing in a
+      // row on top of it but for the gap at its key.
       b.fillStyle = `rgba(${INK.board}, 1)`;
       b.fillRect(0, 0, long, deep);
       b.strokeRect(0, 0, long, deep);
-      b.fillStyle = `rgba(${INK.pour}, 1)`;
-      b.fillRect(5, 5, long - 10, 9);
-      b.fillStyle = `rgba(${INK.gold}, 0.5)`;
-      for (let x = 8; x < long - 8; x += 4) if (Math.abs(x - part.key) > 5) b.fillRect(x, 7, 1.6, 5);
+      b.fillStyle = `rgba(${INK.path}, 0.55)`;
+      for (let x = 6; x < long - 6; x += 4) if (Math.abs(x - part.key) > 5) b.fillRect(x, 4, 1.6, deep - 12);
       return;
     }
     // PCIe: a long bar with the slit for the card's edge down the middle, contacts both sides
@@ -605,6 +607,44 @@ function drawSlot(b, part) {
     b.fillStyle = `rgba(${INK.path}, 0.6)`;
     b.fillRect(long - 5, 5, 9, deep - 10);
     b.fillRect(long + 1, deep / 2 - 5, 7, 10);
+  });
+}
+
+// The drive in an M.2 socket (plugIn in circuit-layout.js), all but its chips and lines, which
+// are drawn with the rest: a small board lying over this one, with gold contacts along the
+// end in the socket and a half-round notch at the other, held down by a screw. `backdrop`:
+// the page's colour, as the card hides what is under it.
+function drawDrive(b, { drive, out, notch, key }, backdrop) {
+  facing(b, { ...drive, notch, key, sides: [{ out }] }, (long, deep) => {
+    b.beginPath();
+    b.moveTo(2, -CELL);
+    b.lineTo(2, deep);
+    b.lineTo(long / 2 - 9, deep);
+    b.arc(long / 2, deep, 9, Math.PI, 0);
+    b.lineTo(long - 2, deep);
+    b.lineTo(long - 2, -CELL);
+    b.closePath();
+    b.fillStyle = backdrop;
+    b.fill();
+    b.fillStyle = `rgba(${INK.pour}, 0.55)`;
+    b.fill();
+    b.lineWidth = 1.2;
+    b.strokeStyle = `rgba(${INK.path}, 0.8)`;
+    b.stroke();
+    b.fillStyle = `rgba(${INK.gold}, 0.6)`;
+    for (let x = 6; x < long - 6; x += 4) if (Math.abs(x - key) > 5) b.fillRect(x, -CELL, 2, CELL - 4);
+    // Its screw: a flat head with a cross cut in it.
+    b.beginPath();
+    b.arc(long / 2, deep, 7, 0, Math.PI * 2);
+    b.fillStyle = `rgba(${INK.pour}, 1)`;
+    b.fill();
+    b.stroke();
+    b.beginPath();
+    for (const [x, y] of [[3, 0], [0, 3]]) {
+      b.moveTo(long / 2 - x, deep - y);
+      b.lineTo(long / 2 + x, deep + y);
+    }
+    b.stroke();
   });
 }
 
@@ -1145,23 +1185,30 @@ function drawPart(b, part) {
   if (part.type !== 'magnetics') b.fill();
   if (part.kind === 'qfp') {
     // The exposed thermal pad under a quad package, with its via array.
-    const { share, vias } = thermalPad(part);
-    const inset = Math.round(w * share);
+    const { inset } = thermalPad(part);
     b.fillStyle = `rgba(${INK.board}, 0.8)`;
     b.fillRect(x + inset, y + inset, w - inset * 2, h - inset * 2);
     b.fillStyle = `rgba(${INK.path}, 0.55)`;
-    for (let i = 1; i <= vias; i += 1) {
-      for (let j = 1; j <= vias; j += 1) {
-        b.beginPath();
-        b.arc(x + inset + ((w - inset * 2) * i) / (vias + 1), y + inset + ((h - inset * 2) * j) / (vias + 1), 1.3, 0, Math.PI * 2);
-        b.fill();
-      }
+    for (const [dx, dy] of chipDots(part)) {
+      b.beginPath();
+      b.arc(dx, dy, 1.3, 0, Math.PI * 2);
+      b.fill();
     }
   }
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
   // A quad package's name sits above its thermal pad, higher on the smallest ones, where
   // it used to run into the pad's dots.
-  b.fillText(part.label, x + w / 2, part.kind === 'qfp' ? y + Math.min(h * 0.14 + 4, h * thermalPad(part).share - 4.5) : y + h / 2);
+  if (part.onCard) {
+    // On a drive's narrow chips: along the memory, and no room for one on the controller.
+    if (part.kind === 'qfp') return;
+    b.save();
+    b.translate(x + w / 2, y + h / 2);
+    if (w < 40 && h > w) b.rotate(-Math.PI / 2);
+    b.fillText(part.label, 0, 0);
+    b.restore();
+    return;
+  }
+  b.fillText(part.label, x + w / 2, part.kind === 'qfp' ? y + Math.min(h * 0.14 + 4, thermalPad(part).inset - 4.5) : y + h / 2);
 }
 
 // ---------- Lanes: one way at a time on a wire ----------
@@ -1322,6 +1369,11 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
     return !toward || toward === (forward ? link.b : link.a);
   };
 
+  // Where a link goes on to on the other side of a `through` part: the one there on the same
+  // lines (a card slot has two, the pairs out and the pairs back).
+  const lanesOf = (link) => link.lines.map((trace) => trace.lane);
+  const beyond = (part, link) => byPart.get(part).find((o) => o.link !== link && lanesOf(o.link).some((lane) => lanesOf(link).includes(lane)));
+
   // Starts a chain on this link. What stands behind a port has nothing to say of its own,
   // so there it starts further back, at the port or the chip, and comes through.
   function begin(link, forward) {
@@ -1329,7 +1381,7 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
     let [first, way] = [link, forward];
     const source = () => (way ? first.a : first.b);
     while (source() && source().through) {
-      const before = byPart.get(source()).find((o) => o.link !== first);
+      const before = beyond(source(), first);
       if (!before) return false;
       [first, way] = [before.link, !before.forward];
     }
@@ -1380,8 +1432,8 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
     const options = (byPart.get(part) || []).filter((o) => allowed(o.link, o.forward));
     if (!options.length) return true;
     if (part.through) {
-      const on = options.find((o) => o.link !== came);
-      return !on || send(on.link, on.forward, hops, color, cause, false, cause && cause.lanes ? cause : null);
+      const on = beyond(part, came);
+      return !on || !options.includes(on) || send(on.link, on.forward, hops, color, cause, false, cause && cause.lanes ? cause : null);
     }
     const others = options.filter((o) => o.link !== came);
     const back = options.find((o) => o.link === came);
@@ -1957,6 +2009,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           b.arc(x * CELL, y * CELL, 5, 0, Math.PI * 2);
           b.fill();
         }
+        for (const card of cards) drawDrive(b, card, backdrop);
         // Mounting holes: plated gold copper rings and their via ring.
         for (const [hx, hy] of holes) {
           b.strokeStyle = `rgba(${INK.gold}, 0.55)`;
@@ -2085,14 +2138,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
       function savePulses() {
         if (!context.canvas.isConnected || !traces.length) return;
         writeJson(sessionStore(), SESSION_KEYS.bgPulses, {
-          v: 8, seed, w: boardW, h: boardH, at: Date.now(),
+          v: 9, seed, w: boardW, h: boardH, at: Date.now(),
           ...traffic.snapshot(),
           a: ambient.snapshot(),
         });
       }
       function restorePulses() {
         const data = readJson(sessionStore(), SESSION_KEYS.bgPulses);
-        if (!data || data.v !== 8 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
+        if (!data || data.v !== 9 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
         traffic.restore(data);
         ambient.restore(data.a);
         // Move everything on by the time the page change took (at most two seconds), so
@@ -2277,7 +2330,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
             if (part.kind !== 'qfp' || part.x0 * CELL > width || part.y0 * CELL > height) return;
             const pulse = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * ((Math.PI * 2) / 2.6) + i * 1.7);
             const [px, py, pw, ph] = outline(part);
-            const inset = Math.round(pw * thermalPad(part).share);
+            const { inset } = thermalPad(part);
             ctx.shadowColor = `rgba(${INK.gold}, ${(0.6 * pulse).toFixed(3)})`;
             ctx.shadowBlur = 2 + 5 * pulse;
             ctx.strokeStyle = `rgba(255, 214, 140, ${(0.1 + 0.5 * pulse).toFixed(3)})`;
