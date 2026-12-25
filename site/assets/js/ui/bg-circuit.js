@@ -105,8 +105,8 @@ const TAIL_GAP = 4; // px between tail dots
 //                           mulberry, mauve, ocean blue, bronze and pine green)
 //   amber, faint            its stitching vias, like gold-plated vias on a real board
 // and the mounting holes, plated gold copper like the real thing (owner request, October
-// 16, 2026; they were purple). `print` is the lettering on the board, white on most real
-// ones: the paths' own teal, faint, until the owner picks its colour. Change it here only.
+// 16, 2026; they were purple). `print` is the lettering on the board: white on most real
+// ones, muted here (owner pick, December 25, 2026, over the paths' own teal).
 const INK = Object.freeze({
   board: '22, 56, 63',
   path: '50, 119, 131',
@@ -114,9 +114,9 @@ const INK = Object.freeze({
   ring: '136, 112, 181',
   pour: '60, 66, 78',
   gold: '232, 180, 91',
-  print: '50, 119, 131',
+  print: '214, 219, 216',
 });
-const PRINT_STRENGTH = 0.85;
+const PRINT_STRENGTH = 0.5; // muted: the parts and the data stay the brightest things
 // Pulse colours, stored by index: 0 rides teal paths, 1 violet ones, 2 power and control
 // lines (toneColour).
 const COLORS = ['103, 220, 232', '185, 154, 255', '232, 180, 91'];
@@ -160,7 +160,7 @@ const PROBE_NAMES = ['CLK', 'SDA', 'SCL', 'TX', 'RX', 'IRQ', 'CS', 'MISO', 'MOSI
 const COIL_VALUES = ['R22', 'R33', 'R47', '1R0']; // printed on the power corner's coils (0.22 uH and so on)
 const CAN_VALUES = ['330', '470', '560', '820']; // and on its can capacitors, uF
 // The board's own name plate, once a board. All invented. 4226 is a date code, week 42 of
-// 2026; the serial number is new on every boot. The wording waits for the owner's word.
+// 2026; the serial number is new on every boot. The owner approved the wording (December 25, 2026).
 const PLATE = Object.freeze({ name: 'WAFF-MB1', revision: 'REV 4.2', date: '4226', cols: 13, rows: 5 });
 
 // What sits on a grid point.
