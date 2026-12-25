@@ -717,6 +717,13 @@ export function corners(points) {
 
 // The outline a part glows along when a pulse reaches it, in pixels.
 export function outline(part) {
+  // A graphics card's memory has no legs: its contacts are under it, so its body reaches out
+  // over the points where its lines end.
+  if (part.type === 'vram') {
+    const [{ out: [dx, dy] }] = part.sides;
+    const box = boxOf([[part.x0 + Math.min(0, dx), part.y0 + Math.min(0, dy)], [part.x1 + Math.max(0, dx), part.y1 + Math.max(0, dy)]]);
+    return [box.x0 * CELL, box.y0 * CELL, (box.x1 - box.x0) * CELL, (box.y1 - box.y0) * CELL];
+  }
   const grow = hasBody(part) && part.x1 > part.x0 && part.y1 > part.y0 ? 0 : CELL * 0.6;
   return [part.x0 * CELL - grow, part.y0 * CELL - grow, (part.x1 - part.x0) * CELL + grow * 2, (part.y1 - part.y0) * CELL + grow * 2];
 }

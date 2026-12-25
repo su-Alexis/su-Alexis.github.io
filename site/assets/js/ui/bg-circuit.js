@@ -549,9 +549,17 @@ function drawPort(b, part) {
   } else {
     // The springs that grip the plug: two on USB, two slim ones on HDMI, whose shell also
     // narrows toward the back.
-    const slim = part.type === 'hdmi';
+    // DisplayPort's are slim too, and one corner of its shell is cut off.
+    const slim = part.type !== 'usb';
     for (const a of [wide * 0.28, wide * 0.72]) b.strokeRect(...box(a - (slim ? 3 : 7), 9, slim ? 6 : 14, slim ? 12 : 9));
-    if (slim) b.strokeRect(...box(8, deep - 9, wide - 16, 4));
+    if (part.type === 'dp') {
+      const [[ax, ay], [bx, by], [cx, cy], [dx, dy], [ex, ey]] = [[8, deep - 5], [8, deep - 13], [wide - 8, deep - 13], [wide - 8, deep - 9], [wide - 13, deep - 5]].map(([a, d]) => box(a, d, 0, 0));
+      b.beginPath();
+      b.moveTo(ax, ay);
+      for (const [px, py] of [[bx, by], [cx, cy], [dx, dy], [ex, ey]]) b.lineTo(px, py);
+      b.closePath();
+      b.stroke();
+    } else if (slim) b.strokeRect(...box(8, deep - 9, wide - 16, 4));
     else b.strokeRect(...box(6, deep - 11, wide - 12, 5));
   }
   b.fillStyle = `rgba(${INK.path}, 1)`;
@@ -581,9 +589,45 @@ function facing(b, part, draw) {
   b.restore();
 }
 
+// The gold contacts of a card that goes in a slot (cardEdge in circuit-layout.js), side by
+// side along the board's edge: bare board between them, a notch right through it that only
+// fits a slot the right way round, and the board cut back past either end. The lines start
+// from the contacts' own ends, so there are no pads.
+function drawContacts(b, part) {
+  facing(b, part, (long, deep) => {
+    b.fillStyle = `rgba(${INK.gold}, 0.62)`;
+    const last = long - 7.5;
+    for (let x = 7.5; x <= last; x += 5) {
+      if (Math.abs(x - part.key) < 7) continue;
+      // The one before the last is short: it touches last, once the card is all the way in.
+      const top = x === last - 5 ? 12 : 3;
+      b.fillRect(x - 1.5, top, 3, deep + CELL - top);
+    }
+    b.strokeStyle = `rgba(${INK.path}, 0.8)`;
+    b.lineWidth = 1.2;
+    b.beginPath();
+    b.moveTo(part.key - 3.5, 0);
+    b.lineTo(part.key - 3.5, deep + 4);
+    b.arc(part.key, deep + 4, 3.5, Math.PI, 0, true);
+    b.lineTo(part.key + 3.5, 0);
+    for (const [x, way] of [[0, -1], [long, 1]]) {
+      b.moveTo(x - way * 2, 0);
+      b.lineTo(x, 3);
+      b.lineTo(x, deep + 4);
+      b.lineTo(x + way * 12, deep + 4);
+      b.lineTo(x + way * 12, 0);
+    }
+    b.stroke();
+  });
+}
+
 // The slots cards plug into and the disks' sockets (expansion and sataPorts in
 // circuit-layout.js), from above.
 function drawSlot(b, part) {
+  if (part.type === 'edge') {
+    drawContacts(b, part);
+    return;
+  }
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
   drawPads(b, part, part.sides[0]);
   // The contacts of the drive in it that carry data, on to where its lines begin.
@@ -1113,7 +1157,7 @@ function drawCoupling(b, part) {
   });
 }
 
-function drawPart(b, part) {
+function drawPart(b, part, backdrop) {
   if (part.kind === 'port') {
     drawPort(b, part);
     return;
@@ -1279,6 +1323,25 @@ function drawPart(b, part) {
     b.lineTo(x + 12, y);
     b.lineWidth = 2;
     b.stroke();
+    return;
+  }
+  if (part.type === 'vram') {
+    // A graphics card's memory: it has no legs, its contacts are all underneath, so its lines
+    // just run in under the edge of it.
+    const [bx, by, bw, bh] = outline(part);
+    b.fillStyle = backdrop;
+    b.fillRect(bx, by, bw, bh);
+    b.fillStyle = `rgba(${INK.board}, 0.55)`; // over that, the same as any other chip
+    b.fillRect(bx, by, bw, bh);
+    b.strokeStyle = `rgba(${INK.path}, 0.7)`;
+    b.lineWidth = 1.2;
+    b.strokeRect(bx, by, bw, bh);
+    b.fillStyle = `rgba(${INK.path}, 0.75)`;
+    b.beginPath();
+    b.arc(bx + 7, by + 7, 1.8, 0, Math.PI * 2);
+    b.fill();
+    b.fillStyle = `rgba(${INK.path}, 1)`;
+    b.fillText(part.label, bx + bw / 2, by + bh / 2);
     return;
   }
   b.fillStyle = `rgba(${INK.board}, 0.55)`;
@@ -2207,7 +2270,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         b.textAlign = 'center';
         b.textBaseline = 'middle';
         drawPrint(b, print);
-        for (const part of chips) drawPart(b, part);
+        for (const part of chips) drawPart(b, part, backdrop);
       }
 
       function build() {
