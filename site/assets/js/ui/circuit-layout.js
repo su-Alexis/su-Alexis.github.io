@@ -49,6 +49,7 @@ const PART_CLEARANCE = 5; // cells between main parts, room for their traces
 const NEIGHBOURS = 4; // neighbours each part is wired to, at most
 const NET_REACH = 90; // cells: parts further apart are not wired together
 const ROUTE_STEPS = 6000; // A* expansions per trace
+const MINDED_STEPS = 9000; // and for all the slow lines of one connector (minded)
 const LAYOUT_TRIES = 24; // layouts tried for one that is open round MKb<3 (planBoard)
 const PHONE_TRIES = 8; // the same on a phone, before the power corner is let in
 const PORT_LOOKS = 5; // how hard to look for room for all three connectors, then two, then one
@@ -89,9 +90,13 @@ const PRINT_SIZE = 7;
 const PRINT_GAP = 4.5; // kept clear between it and any grid point in use
 // What is printed beside a pin header, by how many pins it has.
 const HEADER_NAMES = Object.freeze([
-  [5, ['UART', 'I2C', 'FAN1', 'FAN2']],
+  [5, ['UART', 'I2C', 'SMBUS']],
   [8, ['SPI', 'SWD', 'COM1', 'AUDIO']],
   [Infinity, ['JTAG', 'GPIO', 'FPANEL', 'DEBUG', 'LPT']],
+]);
+const DOUBLE_NAMES = Object.freeze([ // the same for two rows of them, by how many in each
+  [5, ['USB2', 'COM2', 'F_AUDIO', 'ISP']],
+  [Infinity, ['GPIO', 'FPANEL', 'USB3', 'LPT', 'DEBUG']],
 ]);
 const PROBE_NAMES = ['CLK', 'SDA', 'SCL', 'TX', 'RX', 'IRQ', 'CS', 'MISO', 'MOSI', 'EN']; // test points: signals, as they end live lines
 const COIL_VALUES = ['R22', 'R33', 'R47', '1R0']; // printed on the power corner's coils (0.22 uH and so on)
@@ -252,10 +257,13 @@ function makeChip(x0, y0, w, h, quad) {
 }
 
 // Parts with a solid body that traces must go round (the rest are rows of pads).
-const BODIED = new Set(['qfp', 'soic', 'bga']);
-const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk'].includes(part.type) || (part.kind === 'power' && part.type !== 'plug');
+const BODIED = new Set(['qfp', 'soic', 'bga', 'slot', 'ribbon']);
+const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk'].includes(part.type) || (part.kind === 'power' && !HOUSED.has(part.type));
 // The small parts that stand on a supply line, not on a signal.
 const ON_SUPPLY = new Set(['cap', 'bulk', 'bead']);
+
+// Drawn with a housing round its pins, which nothing else may run or end under.
+const HOUSED = new Set(['plug', 'atx', 'fan']);
 
 // Chips and connectors talk to each other over nets; the small parts and the power corner
 // only hang off them. Data chains (makeTraffic) run on nets alone, everything else is a
@@ -263,7 +271,7 @@ const ON_SUPPLY = new Set(['cap', 'bulk', 'bead']);
 export const isLogic = (part) => part.kind !== 'passive' && part.kind !== 'power';
 export const isNet = (trace) => Boolean(trace.end) && isLogic(trace.chip) && isLogic(trace.end);
 // Some of them come with their wiring decided: the ports on the edge, the parts behind
-// them and the BIOS chip (`fixed`). The rest are wired to whatever is near, and only those
+// them, the slots and the BIOS chip (`fixed`). The rest are wired to whatever is near, and only those
 // count as chips MKb<3's neighbours reach (shutIn).
 const joins = (part) => isLogic(part) && !part.fixed;
 
@@ -275,6 +283,7 @@ function makeBga(x0, y0, n) {
 
 // The parts of the power corner (powerCorner), all of kind 'power'. `type` says which:
 //   plug   the power connector: pins only, two rows of them
+//   atx    the main power plug, the same with more pins (mainPower)
 //   fet    a power transistor, which its phase's controller line switches
 //   coil   a power inductor, a big square body with a large pad either side
 //   can    a can capacitor, round
@@ -369,16 +378,41 @@ const PORTS = Object.freeze({
 const PORT_WIDTH = 8; // cells along the edge, enough for four pairs
 const PAIR_PITCH = 2; // cells from one pair to the next: well over three times the gap inside one
 
-// A row of through-hole header pins, two cells apart. Its traces can leave from either
-// side of the row; each pin is still wired once.
-function makeHeader(x0, y0, count, vertical) {
-  const pins = [];
-  for (let i = 0; i < count; i += 1) pins.push(vertical ? [x0, y0 + i * 2] : [x0 + i * 2, y0]);
-  const [x1, y1] = pins[pins.length - 1];
-  const sides = vertical
-    ? [{ out: [-1, 0], pins }, { out: [1, 0], pins }]
-    : [{ out: [0, -1], pins }, { out: [0, 1], pins }];
-  return { kind: 'header', x0, y0, x1, y1, sides, label: '' };
+// The slots cards plug into (expansion; owner request, December 25, 2026): how long each one
+// is, in cells, and how many data pairs run to it, half of them out to the card and half
+// back. (A long slot wired for only four of its lanes is common on real boards.)
+export const SLOTS = Object.freeze({
+  'PCIE X16': { type: 'pcie', long: 44, pairs: 4 },
+  'PCIE X4': { type: 'pcie', long: 20, pairs: 4 },
+  'PCIE X1': { type: 'pcie', long: 12, pairs: 2 },
+  'M.2': { type: 'm2', long: 11, pairs: 4 },
+});
+const SLOT_DEEP = 3; // cells across a slot
+const SLOT_HOSTS = ['SoC', 'FPGA', 'WAFF-1']; // chips that run them, if one of these names is left
+// The cards an M.2 socket takes, by how far off the post is that holds the far end down: the
+// name says how wide and how long the card is, in millimetres (22 by 30, 22 by 42).
+const CARDS = Object.freeze([['2230', 14], ['2242', 20]]);
+const RIBBONS = ['LCD', 'CAM', 'KBD']; // what a ribbon cable goes to (ribbon)
+// The main power plug (mainPower), pin by pin along its inner row: the supplies, each on a
+// copper area of its own, and between them the line that switches the supply on (PS_ON) and
+// the one that says it is steady (PWR_OK). The other row is all ground.
+const MAIN_PINS = 12;
+const MAIN_RAILS = Object.freeze([['3V3', 0, 3], ['5V', 6, 8], ['12V', 9, 11]]);
+const FAN_NAMES = ['CPU_FAN', 'SYS_FAN1', 'SYS_FAN2']; // the fan by MKb<3 first
+
+// Through-hole header pins, two cells apart, in one row or two. A single row's traces can
+// leave from either side of it, each pin still wired once; each of two rows has its own side.
+// Two rows are what most real boards have (owner request, December 25, 2026). `key`: a pin
+// left out of the second row, so that a plug only goes on one way round.
+function makeHeader(x0, y0, count, vertical, { rows = 1, key = -1 } = {}) {
+  const row = (off) => Array.from({ length: count }, (_, i) => (vertical ? [x0 + off, y0 + i * 2] : [x0 + i * 2, y0 + off]));
+  const [near, far] = [row(0), row((rows - 1) * 2)];
+  const [x1, y1] = far[count - 1];
+  const outs = vertical ? [[-1, 0], [1, 0]] : [[0, -1], [0, 1]];
+  const sides = rows === 1
+    ? outs.map((out) => ({ out, pins: near }))
+    : [{ out: outs[0], pins: near }, { out: outs[1], pins: far.filter((_, i) => i !== key) }];
+  return { kind: 'header', x0, y0, x1, y1, sides, label: '', rows, columns: count };
 }
 
 // The small two-pad parts, all of kind 'passive': they hang off a chip's pin and never
@@ -390,6 +424,7 @@ function makeHeader(x0, y0, count, vertical) {
 //   bulk     a block capacitor, chunky, with a solid body (makeBulk)
 //   crystal  a chip's clock source (makeCrystal), with a solid body
 //   button   the reset button (resetButton), with a solid body too
+//   fan      a fan's plug, four pins in a housing (fanHeaders)
 // Those that stand side by side with one label for all of them share a list, `row`.
 // This one sits between `near` and `far`, two cells apart along `out`.
 function makePassive(near, out, type = 'res') {
@@ -466,8 +501,8 @@ function claimPart(grid, part) {
       if (dx) for (const y of [part.y0 - 1, part.y1 + 1]) if (part.x0 + k <= part.x1) claim(part.x0 + k, y);
     }
   }
-  if (part.kind !== 'power') return;
-  if (part.type === 'plug') {
+  if (part.kind !== 'power' && part.type !== 'fan') return;
+  if (HOUSED.has(part.type)) {
     for (let x = part.x0 - 1; x <= part.x1 + 1; x += 1) for (let y = part.y0 - 1; y <= part.y1 + 1; y += 1) claim(x, y);
   } else {
     for (const { out, pins: [[px, py]] } of part.sides.slice(0, 2)) {
@@ -491,12 +526,13 @@ function spotIsFree(grid, x0, y0, x1, y1, pad) {
 function randomPart(grid, small) {
   const roll = random();
   if (!small && roll < 0.18) {
-    const count = randInt(4, 10);
+    const rows = random() < 0.5 ? 2 : 1;
+    const count = rows === 2 ? randInt(4, 6) : randInt(4, 10);
     const vertical = random() < 0.5;
-    const span = (count - 1) * 2;
-    const x0 = randInt(3, grid.cols - (vertical ? 0 : span) - 3);
-    const y0 = randInt(3, grid.rows - (vertical ? span : 0) - 3);
-    return makeHeader(x0, y0, count, vertical);
+    const [span, deep] = [(count - 1) * 2, (rows - 1) * 2];
+    const x0 = randInt(3, grid.cols - (vertical ? deep : span) - 3);
+    const y0 = randInt(3, grid.rows - (vertical ? span : deep) - 3);
+    return makeHeader(x0, y0, count, vertical, { rows, key: count === 5 ? randInt(0, 4) : -1 });
   }
   // Small fillers are mostly tiny packages (SOT-style, 3 x 2), with a few small QFNs.
   if (small && roll < 0.4) {
@@ -937,6 +973,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   const holes = [];
   const areas = []; // of solid copper (makeArea)
   const voltages = []; // printed by the regulators: { text, places }
+  const cards = []; // where an M.2 card lies: its box, and the posts that hold it (laySlot)
   let regulatorNumber = 0;
   const wired = new Set(); // pins with a trace
   const bigNames = shuffle([...BIG_NAMES]);
@@ -1681,6 +1718,30 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     return bus;
   }
 
+  // A row of coupling capacitors right across some pairs, two to each: they let the signal by
+  // and hold back its steady voltage. `u`: where their near pads go, `lanes`: the pairs' v's.
+  function couplingRow(at, u, lanes, out) {
+    const pins = (off) => lanes.map((v) => at(u + off, v));
+    const [first, last] = [lanes[0], lanes[lanes.length - 1]];
+    const caps = {
+      kind: 'row', type: 'coupling', through: true, fixed: true, count: lanes.length * 2,
+      ...boxOf([at(u + 1, first), at(u + 1, last)]), // its middle, without the pads
+      sides: [{ out: scale(out, -1), pins: pins(0) }, { out, pins: pins(2) }], label: '', numbered: true,
+    };
+    parts.push(caps);
+    claimPart(grid, caps);
+    // They stand wider than the lines, so nothing may stand right beside the row.
+    for (const off of [0, 1, 2]) for (const v of [first - 1, last + 1]) grid.set(...at(u + off, v), PART);
+    return caps;
+  }
+
+  // Between two pairs is a ground pin, which has no line of its own (drawPads): takes those
+  // off a chip's side, where `facing` are its pairs.
+  function groundBetween(side, facing) {
+    const next = (p, q) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) === 1;
+    side.pins = side.pins.filter((pin) => facing.filter((one) => next(one, pin)).length < 2);
+  }
+
   // The connectors (owner request, December 24, 2026): USB, HDMI and Ethernet side by side
   // on the board's left or top edge, as on the back of a computer, up to `most` of them.
   // Behind each, in line, comes the part that stands between it and the board, then the
@@ -1688,7 +1749,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   // The lines between them run in pairs. HDMI's also go through a row of coupling
   // capacitors, two to a pair, close to the chip that sends the picture: they let the
   // signal by and hold back its steady voltage, which the screen must not get.
-  // Worked out along u (in from the edge) and v (along it).
+  // Worked out along u (in from the edge) and v (along it). Returns the edge: true for the
+  // top, false for the left, null if none fit.
   function portRow(most) {
     const names = shuffle(Object.keys(PORTS));
     const roomy = Math.min(seenCols, seenRows) >= 80;
@@ -1768,27 +1830,15 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
         const [cx, cy] = at(u2, v0 + v2);
         const chip = makeChip(cx, cy, size, size, true);
         chip.port = port;
-        // Between two pairs is a ground pin, which has no line of its own (drawPads).
         const facing = pins(u2 - 1, first + shift);
-        const side = chip.sides.find(({ out }) => same(out, back));
-        side.pins = side.pins.filter((pin) => !facing.some((one) => Math.abs(one[0] - pin[0]) + Math.abs(one[1] - pin[1]) === 1
-          && facing.some((other) => other !== one && Math.abs(other[0] - pin[0]) + Math.abs(other[1] - pin[1]) === 1)));
+        groundBetween(chip.sides.find(({ out }) => same(out, back)), facing);
         addPart(chip, claimName(spec.chip));
         // One net from the port to the chip whatever it goes through, so one colour; and a
         // picture only goes out.
         const steps = [[port, pins(spec.deep + 1, first), guard, near]];
         if (name === 'HDMI') {
-          const [capsIn, capsOut] = [pins(u2 - 6, first + shift), pins(u2 - 4, first + shift)];
-          const caps = {
-            kind: 'row', type: 'coupling', through: true, fixed: true, count: pairs * 2,
-            ...boxOf([at(u2 - 5, v0 + shift + first), at(u2 - 5, v0 + shift + last)]), // its middle, without the pads
-            sides: [{ out: back, pins: capsIn }, { out: into, pins: capsOut }], label: '', numbered: true,
-          };
-          parts.push(caps);
-          claimPart(grid, caps);
-          // They stand wider than the lines, so nothing may stand right beside the row.
-          for (const u of [u2 - 6, u2 - 5, u2 - 4]) for (const v of [first - 1, last + 1]) grid.set(...at(u, v0 + shift + v), PART);
-          steps.push([guard, far, caps, capsIn], [caps, capsOut, chip, facing]);
+          const caps = couplingRow(at, u2 - 6, Array.from({ length: pairs }, (_, i) => v0 + first + shift + i * PAIR_PITCH), into);
+          steps.push([guard, far, caps, caps.sides[0].pins], [caps, caps.sides[1].pins, chip, facing]);
         } else steps.push([guard, far, chip, facing]);
         let net = null;
         for (const [a, pinsA, b, pinsB] of steps) {
@@ -1800,7 +1850,318 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
           }
         }
       }
-      return;
+      return top;
+    }
+    return null;
+  }
+
+  // The slots cards plug into (owner request, December 25, 2026): one or two of them, each
+  // square on to a side of the chip that runs it, on paired lines. A PCIe or M.2 link has
+  // pairs of its own each way: half carry data out to the card, through coupling capacitors
+  // by the chip that sends it, and half bring it back (the card carries the capacitors for
+  // those). As on a real board, a PCIe slot runs in from the edge the ports are on, where the
+  // card's own sockets have to line up with them, and an M.2 card lies flat over the board,
+  // its far end held down by a screw. `plans`: what to try, best first; `top`: the ports'
+  // edge. Worked out along u, out from the chip, and v, along its side.
+  function expansion(plans, top) {
+    const into = top ? [0, 1] : [1, 0];
+    for (const names of plans) {
+      for (let tries = 0; tries < 160; tries += 1) {
+        const size = randInt(9, 10);
+        const [hx, hy] = [randInt(4, seenCols - size - 4), randInt(4, seenRows - size - 4)];
+        if (!spotIsFree(grid, hx, hy, hx + size, hy + size, 3)) continue;
+        const host = makeChip(hx, hy, size, size, true);
+        const used = [];
+        const slots = names.map((name) => {
+          const spec = SLOTS[name];
+          const sides = shuffle(host.sides.filter((side) => !used.includes(side) && (spec.type !== 'pcie' || dot(side.out, into) === 0)));
+          return sides.length ? planSlot(name, spec, sides[0], used) : null;
+        });
+        const boxes = slots.flatMap((slot) => (slot ? slot.boxes : []));
+        const clash = ([a, pad], [b]) => a.x0 - pad <= b.x1 && a.x1 + pad >= b.x0 && a.y0 - pad <= b.y1 && a.y1 + pad >= b.y0;
+        if (slots.some((slot) => !slot) || boxes.some(([box, pad]) => box.x0 < 3 || box.y0 < 3 || box.x1 > seenCols - 3 || box.y1 > seenRows - 3 || !spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, pad))) continue;
+        if (slots.length > 1 && slots[0].boxes.some((a) => slots[1].boxes.some((b) => clash(a, b)))) continue;
+        for (const slot of slots) groundBetween(slot.side, slot.lanes.map((v) => slot.at(0, v)));
+        const name = takeName(bigNames.filter((one) => SLOT_HOSTS.includes(one)), size);
+        addPart(host, name && claimName(name));
+        slots.forEach((slot) => laySlot(host, slot));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Where a slot would go, off this side of its chip: its pairs, and every box it needs, each
+  // with the cells to keep clear round it.
+  function planSlot(name, spec, side, used) {
+    used.push(side);
+    const { out } = side;
+    const lane = turn90(out, sign());
+    const [start] = [...side.pins].sort((p, q) => dot(p, lane) - dot(q, lane));
+    const at = (u, v) => add(start, add(scale(out, u), scale(lane, v)));
+    const across = (spec.pairs - 1) * PAIR_PITCH;
+    const first = randInt(0, side.pins.length - 1 - across);
+    const lanes = Array.from({ length: spec.pairs }, (_, i) => first + i * PAIR_PITCH);
+    const reach = randInt(8, 10); // from the chip's pins to the slot's
+    // The lanes come right after the notch in a PCIe slot, and in the middle of an M.2 one.
+    const v0 = first - (spec.type === 'pcie' ? Math.min(8, spec.long - across - 1) : 2);
+    const [near, far] = [reach + 1, reach + 1 + SLOT_DEEP];
+    const boxes = [[boxOf([at(1, first - 1), at(reach, first + across + 1)]), 0], [boxOf([at(near, v0), at(far, v0 + spec.long)]), 2]];
+    let card = null;
+    if (spec.type === 'm2') {
+      const lengths = CARDS.slice(0, seenCols * seenRows >= 15000 && random() < 0.6 ? 2 : 1);
+      card = { from: far + 1, to: far + 1 + lengths[lengths.length - 1][1], lengths };
+      boxes.push([boxOf([at(card.from, v0 - PLATE_MARGIN), at(card.to + PLATE_MARGIN + 1, v0 + spec.long + PLATE_MARGIN)]), 0]);
+    }
+    return { name, spec, side, at, out, lanes, reach, v0, near, far, card, boxes };
+  }
+
+  function laySlot(host, { name, spec, at, out, lanes, reach, v0, near, far, card }) {
+    const pins = (u, list) => list.map((v) => at(u, v));
+    const slot = {
+      kind: 'slot', type: spec.type, fixed: true, ...boxOf([at(near, v0), at(far, v0 + spec.long)]),
+      sides: [{ out: scale(out, -1), pins: pins(reach, lanes) }], label: '',
+      // Its notch, for drawing it: which end that is nearer, and how far along from there, px.
+      notch: at(near, v0), key: (spec.type === 'pcie' ? 6.5 : 2.5) * CELL,
+    };
+    addPart(slot, name);
+    host.port = host.port || slot;
+    const half = lanes.length / 2;
+    const [sent, got] = random() < 0.5 ? [lanes.slice(0, half), lanes.slice(half)] : [lanes.slice(half), lanes.slice(0, half)];
+    const caps = couplingRow(at, 3, sent, out);
+    const buses = [
+      wirePairs(host, pins(0, sent), caps, caps.sides[0].pins, out),
+      wirePairs(caps, caps.sides[1].pins, slot, pins(reach, sent), out),
+      wirePairs(host, pins(0, got), slot, pins(reach, got), out),
+    ];
+    buses.forEach((bus, i) => bus.forEach((trace) => {
+      trace.net = buses[0]; // one colour for all of the slot's
+      trace.toward = i === 2 ? host : trace.end; // each pair only ever runs one way
+    }));
+    if (!card) return;
+    // Room for the card, on solid copper, with a post for each length it can be.
+    const box = boxOf([at(card.from, v0), at(card.to, v0 + spec.long)]);
+    const rim = boxOf([at(card.from, v0 - PLATE_MARGIN), at(card.to + PLATE_MARGIN + 1, v0 + spec.long + PLATE_MARGIN)]);
+    for (let x = rim.x0; x <= rim.x1; x += 1) for (let y = rim.y0; y <= rim.y1; y += 1) if (grid.get(x, y) === FREE) grid.set(x, y, KEEP);
+    reserve(box.x0, box.y0, box.x1, box.y1);
+    const middle = v0 + spec.long / 2;
+    cards.push({ ...box, out, posts: card.lengths.map(([text, long]) => ({ text, at: at(card.from + long, middle), side: turn90(out, 1) })) });
+  }
+
+  // The disks' sockets (owner request, December 25, 2026): one or two SATA ports flush with
+  // an edge the other ports are not on, with one chip behind them. Each has a pair out and a
+  // pair back, all through coupling capacitors. `top`: which edge. As in portRow, u runs in
+  // from the edge and v along it. True if they fit.
+  function sataPorts(count, top) {
+    const into = top ? [0, 1] : [1, 0];
+    const at = (u, v) => (top ? [v, u] : [u, v]);
+    const [length, depth] = top ? [seenCols, seenRows] : [seenRows, seenCols];
+    const [deep, step] = [4, PORT_WIDTH + 1];
+    const size = count === 2 ? 9 : 7;
+    const u2 = randInt(17, 19); // the chip
+    const wide = (count - 1) * step + PORT_WIDTH;
+    const c0 = Math.round((wide - size) / 2); // v of its side
+    // Each port's two pairs, and the chip's pins for them: side by side, in the middle.
+    const from = Array.from({ length: count }, (_, i) => [3, 5].map((v) => i * step + v));
+    const to = Array.from({ length: count }, (_, i) => [0, 2].map((v) => c0 + 1 + (count === 2 ? 0 : 1) + i * 4 + v));
+    if (u2 + size > depth - 6) return false;
+    for (let tries = 0; tries < 60; tries += 1) {
+      const v0 = randInt(4, length - wide - 4);
+      const box = boxOf([at(1, v0), at(u2 + size, v0 + wide)]);
+      if (!spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, 1)) continue;
+      const pins = (u, list) => list.map((v) => at(u, v0 + v));
+      const corner = at(u2, v0 + c0);
+      const chip = makeChip(corner[0], corner[1], size, size, true);
+      const facing = pins(u2 - 1, to.flat());
+      groundBetween(chip.sides.find(({ out }) => same(out, scale(into, -1))), facing);
+      addPart(chip, claimName('HBA'));
+      for (let i = 0; i < count; i += 1) {
+        const port = {
+          kind: 'slot', type: 'sata', fixed: true, ...boxOf([at(0, v0 + i * step), at(deep, v0 + i * step + PORT_WIDTH)]),
+          sides: [{ out: into, pins: pins(deep + 1, from[i]) }], label: '',
+        };
+        addPart(port, `SATA${i + 1}`);
+        chip.port = chip.port || port;
+        const caps = couplingRow(at, u2 - 5, to[i].map((v) => v0 + v), into);
+        const buses = [
+          wirePairs(port, port.sides[0].pins, caps, caps.sides[0].pins, into),
+          wirePairs(caps, caps.sides[1].pins, chip, pins(u2 - 1, to[i]), into),
+        ];
+        for (const trace of buses.flat()) trace.net = buses[0];
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // The main power plug (owner request, December 25, 2026): the big one from the power
+  // supply, in two rows by an edge. Each supply lands on a copper area of its own (MAIN_RAILS)
+  // with vias down to its plane; the row by the edge is ground. Its two control lines are
+  // laid later, once there are chips to run them to (minded). True if it fits.
+  function mainPower(top) {
+    const into = top ? [0, 1] : [1, 0];
+    const back = scale(into, -1);
+    const at = (u, v) => (top ? [v, u] : [u, v]);
+    const length = top ? seenCols : seenRows;
+    const [u0, wide] = [randInt(4, 5), (MAIN_PINS - 1) * 2];
+    for (let tries = 0; tries < 60; tries += 1) {
+      const v0 = randInt(5, length - wide - 5);
+      const box = boxOf([at(1, v0 - 1), at(u0 + 10, v0 + wide + 1)]);
+      if (!spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, 1)) continue;
+      const pin = (u, i) => at(u, v0 + i * 2);
+      const rails = MAIN_RAILS.map(([text, a, b]) => ({ text, a, b, middle: Math.floor((a + b) / 2) }));
+      const plug = makePower('atx', [at(u0, v0), at(u0 + 2, v0 + wide)], [
+        { out: back, pins: Array.from({ length: MAIN_PINS }, (_, i) => pin(u0, i)) },
+        { out: into, pins: [...rails.map(({ middle }) => middle), 4, 5].map((i) => pin(u0 + 2, i)) },
+      ]);
+      // Every contact in its housing, for drawing it: a supply's others touch its copper too.
+      plug.contacts = [0, 2].flatMap((off) => Array.from({ length: MAIN_PINS }, (_, i) => ({ at: pin(u0 + off, i), hot: off > 0 && i !== 4 && i !== 5 })));
+      addPart(plug, 'MAIN PWR');
+      const ground = [];
+      for (const from of plug.sides[0].pins) {
+        const { points, offBoard } = layTrace(grid, from, [back, back]);
+        if (points.length > 1) ground.push(addTrace(points, plug, null, !offBoard, ground));
+      }
+      traces.push(...ground);
+      for (const { text, a, b, middle } of rails) {
+        const { area, cover, pack } = makeArea((u, v) => at(u0 + 2 + u, v0 + v));
+        cover(0, a * 2, 4, b * 2);
+        const cells = cellsOf([pin(u0 + 2, middle), pin(u0 + 5, middle)]);
+        claimTrace(grid, cells);
+        const trace = addTrace(cells, plug, null, true);
+        trace.flow = 'drive';
+        area.lines.push(trace);
+        pack(2.6, a * 2, 4, b * 2, cells);
+        addArea(area);
+        voltages.push({ text, places: [8, 9, 10, 11].flatMap((u) => [0, 1, -1, 2, -2].map((v) => [...scale(at(u0 + u, v0 + middle * 2 + v), CELL), false])) });
+      }
+      plug.minds = [[4, 'press'], [5, 'drive']].map(([i, flow]) => ({ pin: pin(u0 + 2, i), out: into, flow }));
+      return true;
+    }
+    return false;
+  }
+
+  // A ribbon cable's socket (owner request, December 25, 2026): by an edge, a low bar with a
+  // latch and a row of fine pins, one tight bus straight to the chip that runs it, with a
+  // step sideways on the way. A screen is only ever sent data and a camera only sends it.
+  function ribbon(top) {
+    const into = top ? [0, 1] : [1, 0];
+    const at = (u, v) => (top ? [v, u] : [u, v]);
+    const length = top ? seenCols : seenRows;
+    const [u0, wide] = [2, 12];
+    for (let tries = 0; tries < 60; tries += 1) {
+      const [size, gap, shift] = [randInt(7, 9), randInt(8, 11), randInt(-3, 3)];
+      const v0 = randInt(6, length - wide - 6);
+      const c0 = v0 + randInt(0, wide - size) + shift;
+      const u2 = u0 + 3 + gap + 1; // the chip
+      const box = boxOf([at(1, Math.min(v0, c0 - 1)), at(u2 + size, Math.max(v0 + wide, c0 + size + 1))]);
+      if (!spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, 1)) continue;
+      const socket = {
+        kind: 'ribbon', type: 'ribbon', fixed: true, ...boxOf([at(u0, v0), at(u0 + 2, v0 + wide)]),
+        sides: [{ out: into, pins: Array.from({ length: wide - 1 }, (_, i) => at(u0 + 3, v0 + 1 + i)) }], label: '',
+      };
+      addPart(socket, RIBBONS[randInt(0, RIBBONS.length - 1)]);
+      const corner = at(u2, c0);
+      const chip = makeChip(corner[0], corner[1], size, size, true);
+      addPart(chip);
+      chip.port = socket;
+      const bus = [];
+      for (let i = 1; i < size; i += 1) {
+        const [from, to] = [at(u0 + 3, c0 - shift + i), at(u2 - 1, c0 + i)];
+        const turn = Math.floor((gap - Math.abs(shift)) / 2);
+        const cells = cellsOf([from, at(u0 + 3 + turn, c0 - shift + i), at(u0 + 3 + turn + Math.abs(shift), c0 + i), to].filter((cell, k, all) => !k || !same(cell, all[k - 1])));
+        claimTrace(grid, cells);
+        bus.push(addTrace(cells, socket, chip, false, bus));
+      }
+      const toward = { LCD: socket, CAM: chip }[socket.label];
+      if (toward) for (const trace of bus) trace.toward = toward;
+      traces.push(...bus);
+      return true;
+    }
+    return false;
+  }
+
+  // What goes on the edges besides the ports: the disks' sockets, the main power plug or a
+  // ribbon cable's, up to `most` of them, on the ports' other edge if there is room there.
+  function edgeConnectors(most, top) {
+    const makers = [
+      (edge) => sataPorts(roomy && random() < 0.7 ? 2 : 1, edge),
+      ...(roomy ? [mainPower] : []),
+      ribbon,
+    ];
+    let made = 0;
+    for (const maker of shuffle(makers)) {
+      if (made >= most) return;
+      if (maker(!top) || maker(top)) made += 1;
+    }
+  }
+
+  // Slow lines between a connector and the chip that minds it (`lines`: a pin of the
+  // connector each, and which way it runs): the super I/O or the board's management chip if
+  // one is in reach, as on real boards, or else the nearest that has a way through. Returns
+  // how many of them were laid.
+  function minded(part, lines) {
+    const middle = centre(part);
+    const minder = (chip) => (['SIO', 'BMC'].includes(chip.label) ? 1 : 0);
+    const chips = parts.filter((chip) => chip.kind === 'qfp' && joins(chip) && chip.label !== CONTROLLER && !(cpu && cpu.companions && cpu.companions.includes(chip)))
+      .map((chip) => ({ chip, d: Math.hypot(centre(chip)[0] - middle[0], centre(chip)[1] - middle[1]) }))
+      .filter(({ d }) => d < NET_REACH)
+      .sort((a, b) => minder(b.chip) - minder(a.chip) || a.d - b.d).slice(0, 4);
+    let left = lines;
+    const effort = { left: MINDED_STEPS }; // a line with no way through is not worth a long look
+    for (const { chip } of chips) {
+      for (const { pin, out, flow, carries } of left) {
+        const near = chip.sides.flatMap((side) => freeRuns(side).flat().map((from) => ({ from, out: side.out, d: Math.hypot(from[0] - pin[0], from[1] - pin[1]) })))
+          .sort((a, b) => a.d - b.d).slice(0, 5);
+        for (const { from, out: away } of near) {
+          const points = route(from, away, pin, out, effort);
+          if (!points) continue;
+          claimTrace(grid, points);
+          Object.assign(addTrace(points, chip, part, false), { flow, carries });
+          break;
+        }
+      }
+      left = left.filter((line) => !wired.has(keyOf(line.pin)));
+      if (!left.length) break;
+    }
+    return lines.length - left.length;
+  }
+
+  // Fans' plugs (owner request, December 25, 2026): the first as near MKb<3 as there is room,
+  // the rest by the edges. Four pins, as on every real one: ground, the fan's supply, a line
+  // back that ticks as it turns, so the board knows its speed, and one out that sets it. Only
+  // where those last two can get through to a chip.
+  function fanHeaders(most) {
+    for (let k = 0; k < most; k += 1) {
+      const spots = [];
+      for (let tries = 0; tries < 150; tries += 1) {
+        const out = DIRS[randInt(0, 3) * 2]; // the way its lines leave; the tab is behind it
+        const lane = turn90(out, sign());
+        const start = [randInt(4, seenCols - 4), randInt(4, seenRows - 4)];
+        const at = (u, v) => add(start, add(scale(out, u), scale(lane, v)));
+        const box = boxOf([at(-1, -1), at(4, 7)]);
+        if (box.x0 < 3 || box.y0 < 3 || box.x1 > seenCols - 3 || box.y1 > seenRows - 3) continue;
+        const [mx, my] = at(0, 3);
+        const off = k === 0 && cpu
+          ? Math.max(cpu.x0 - mx, mx - cpu.x1, cpu.y0 - my, my - cpu.y1)
+          : Math.min(mx, my, seenCols - mx, seenRows - my);
+        if (spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, 1)) spots.push({ off, out, at, box });
+      }
+      spots.sort((a, b) => a.off - b.off).slice(0, 5).some(({ out, at, box }) => {
+        const pins = [0, 2, 4, 6].map((v) => at(0, v));
+        const fan = { kind: 'passive', type: 'fan', ...boxOf([pins[0], pins[3]]), sides: [{ out, pins }], label: '', first: pins[0] };
+        addPart(fan, FAN_NAMES[k]);
+        if (!minded(fan, [{ pin: pins[3], out, flow: 'drive' }, { pin: pins[2], out, flow: 'press', carries: 'data' }])) {
+          // No way through from here: off again, and try the next spot.
+          parts.pop();
+          for (let x = box.x0 - 1; x <= box.x1 + 1; x += 1) for (let y = box.y0 - 1; y <= box.y1 + 1; y += 1) grid.set(x, y, FREE);
+          return false;
+        }
+        const [ground, supply] = [pins[0], pins[1]].map((pin) => stub(fan, pin, out));
+        if (ground) ground.carries = 'power';
+        if (supply) Object.assign(supply, { carries: 'power', flow: 'press' }); // up from the plane, in to the pin
+        return true;
+      });
     }
   }
 
@@ -2090,7 +2451,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
             continue;
           }
           // (The ones with their wiring decided have stubs only.)
-          if (run.length >= 2 && joins(part) && random() < 0.5) escape(part, run, side.out);
+          if (run.length >= 2 && joins(part) && part.rows !== 2 && random() < 0.5) escape(part, run, side.out);
           for (const pin of run) if (!wired.has(keyOf(pin))) stub(part, pin, side.out);
         }
       }
@@ -2345,9 +2706,10 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   };
   // A phone rarely has room for both of these; its power corner comes first.
   let power = null; // the middle of it
+  let portsOnTop = null; // the edge the ports are on
   if (extras) {
     power = powerCorner();
-    portRow(phone ? 1 : 3);
+    portsOnTop = portRow(phone ? 1 : 3);
   }
   if (!phone) cornerHoles();
   if (!phone) alignmentMarks();
@@ -2359,18 +2721,29 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   if (!roomy) repeatedBlock();
   if (!phone) regulators(roomy ? randInt(3, 4) : 2, power || [0, 0]);
   if (!phone && room >= TWO_COLUMNS) regulators(randInt(1, 3), [randInt(0, seenCols), randInt(0, seenRows)]);
-  if (roomy) repeatedBlock();
-  if (!phone) memoryBus();
-  // Connectors on the edges: long pin headers lying along them.
+  if (!phone && roomy) {
+    memoryBus();
+    repeatedBlock();
+    const pair = shuffle([['PCIE X16', 'M.2'], ['PCIE X4', 'M.2'], ['PCIE X16', 'PCIE X1'], ['PCIE X4', 'PCIE X1']]);
+    expansion([...pair, ...shuffle([['M.2'], ['PCIE X4']]), ['PCIE X1']], portsOnTop);
+    edgeConnectors(room >= TWO_COLUMNS ? 3 : 2, portsOnTop);
+  } else if (!phone) {
+    // A smaller board has room for one or two of these, not the same ones every time.
+    const slot = () => expansion([['M.2'], ['PCIE X1']], portsOnTop);
+    for (const add of random() < 0.6 ? [memoryBus, slot] : [slot, memoryBus]) add();
+    edgeConnectors(1, portsOnTop);
+  }
+  // Pin headers on the edges, lying along them, most of them in two rows.
   const connectors = randInt(1, 3);
   for (let k = 0, made = 0; k < 40 && made < connectors; k += 1) {
-    const count = randInt(8, 16);
-    const span = (count - 1) * 2;
+    const pinRows = random() < 0.7 ? 2 : 1;
+    const count = pinRows === 2 ? randInt(5, 14) : randInt(8, 16);
+    const [span, deep] = [(count - 1) * 2, (pinRows - 1) * 2];
     const edge = randInt(0, 3);
     const vertical = edge >= 2;
-    const x0 = vertical ? (edge === 2 ? 3 : cols - 3) : randInt(4, cols - span - 4);
-    const y0 = vertical ? randInt(4, rows - span - 4) : (edge === 0 ? 3 : rows - 3);
-    if (place(makeHeader(x0, y0, count, vertical), 2)) made += 1;
+    const x0 = vertical ? (edge === 2 ? 3 : cols - 3 - deep) : randInt(4, cols - span - 4);
+    const y0 = vertical ? randInt(4, rows - span - 4) : (edge === 0 ? 3 : rows - 3 - deep);
+    if (place(makeHeader(x0, y0, count, vertical, { rows: pinRows, key: count <= 10 ? randInt(0, count - 1) : -1 }), 2)) made += 1;
   }
   // 2. Ordinary chips up to the board's count, then everything wired, then leftover pins.
   const chipCount = () => parts.filter(joins).length;
@@ -2467,7 +2840,11 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       return joined;
     };
   }
-  if (!phone) resetButton();
+  if (!phone) {
+    resetButton();
+    for (const plug of parts.filter((other) => other.minds)) minded(plug, plug.minds);
+    fanHeaders(room >= TWO_COLUMNS ? 3 : roomy ? 2 : 1);
+  }
   // The chips behind the ports first: each to a chip further in, so what comes in by a
   // port has somewhere to go.
   const inland = (part, tries, skip = null) => parts
@@ -2612,8 +2989,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     // to the capacitors, control through the other small parts (pull-ups, enables, status
     // lights, clocks), data everywhere else (the power corner's controller included: its
     // lines to the transistors are signals, not power).
+    // `carries`: set already, for the lines of a plug that has some of each (fanHeaders).
     const touches = (test) => test(trace.chip) || Boolean(trace.end && test(trace.end));
-    trace.signal = trace.chip.kind === 'power' || trace.ground || touches((part) => ON_SUPPLY.has(part.type)) ? 'power'
+    trace.signal = trace.carries ? trace.carries : trace.chip.kind === 'power' || trace.ground || touches((part) => ON_SUPPLY.has(part.type)) ? 'power'
       : touches((part) => part.kind === 'passive') ? 'control' : 'data';
     // Gold data runs in gold lanes (owner request, October 15, 2026): every power and
     // control line is laid in gold copper, so the board shows where gold data can travel.
@@ -2622,8 +3000,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   heroColours(kept.find((part) => part.hero), traces);
   for (const trace of traces) trace.width = widthOf(trace);
   numberParts(kept);
-  const print = printBoard(grid, { chips: kept, traces, holes, vias: [...stitches, ...edgeVias], reserved, plate, voltages });
-  return { chips: kept, traces, pours, chamfers, stitches, edgeVias, areas, holes, fiducials, print };
+  const print = printBoard(grid, { chips: kept, traces, holes, vias: [...stitches, ...edgeVias], reserved, plate, voltages, cards });
+  return { chips: kept, traces, pours, chamfers, stitches, edgeVias, areas, holes, fiducials, cards, print };
 }
 
 // How wide a trace's copper is, px. Only power runs wide: gold control lines are signals,
@@ -2631,7 +3009,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
 function widthOf(trace) {
   if (trace.signal !== 'power' || trace.heroSide) return SIGNAL;
   const { chip, end } = trace;
-  if (chip.type === 'plug' || chip.type in INPUT_PARTS || (['can', 'reg'].includes(chip.type) && !end)) return COPPER.supply;
+  if (chip.type === 'plug' || (chip.type === 'atx' && !trace.inside) || chip.type in INPUT_PARTS || (['can', 'reg'].includes(chip.type) && !end)) return COPPER.supply;
   if (chip.type === 'cell') return COPPER.battery;
   return chip.kind === 'power' ? COPPER.phase : COPPER.decoupling;
 }
@@ -2643,11 +3021,11 @@ function widthOf(trace) {
 // named by number (U12) take theirs from here too.
 const LETTERS = Object.freeze({
   res: 'R', series: 'R', shunt: 'R', cap: 'C', coupling: 'C', can: 'C', bulk: 'C', coil: 'L', bead: 'FB', fuse: 'F', led: 'D', diode: 'D', guard: 'D',
-  crystal: 'Y', button: 'SW', plug: 'J', fet: 'Q', reg: 'U', cell: 'BT', magnetics: 'T',
+  crystal: 'Y', button: 'SW', plug: 'J', atx: 'J', fan: 'J', fet: 'Q', reg: 'U', cell: 'BT', magnetics: 'T',
 });
 const BAND = 12; // cells
 function numberParts(parts) {
-  const letterOf = (part) => (part.pack ? 'RN' : LETTERS[part.type]) || (part.kind === 'header' || part.kind === 'port' ? 'J' : part.numbered && part.label[0] === 'Q' ? 'Q' : 'U');
+  const letterOf = (part) => (part.pack ? 'RN' : LETTERS[part.type]) || (['header', 'port', 'slot', 'ribbon'].includes(part.kind) ? 'J' : part.numbered && part.label[0] === 'Q' ? 'Q' : 'U');
   const band = (part) => Math.floor(centre(part)[1] / BAND);
   const byPlace = (a, b) => band(a) - band(b) || centre(a)[0] - centre(b)[0] || centre(a)[1] - centre(b)[1];
   const counts = {};
@@ -2677,7 +3055,7 @@ function numberParts(parts) {
 // other text, or it is left out, as on a crowded real board. Places right on the copper or
 // right off it come before those across its edge. MKb<3 has no print: its look
 // is settled. tests/bg-circuit.test.mjs checks all of it.
-function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltages }) {
+function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltages, cards }) {
   const texts = [];
   const lines = [];
   const arrows = [];
@@ -2716,7 +3094,7 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltage
     const long = widthOfText(text, size);
     const spots = places
       .map(([x, y, turned = false]) => ({ x, y, turned, w: turned ? size : long, h: turned ? long : size }))
-      .filter(({ x, y, w, h }) => clear(x, y, w, h));
+      .filter(({ x, y, w, h }) => x - w / 2 >= 2 && y - h / 2 >= 2 && clear(x, y, w, h)); // none cut off by the edge
     const spot = spots.find(({ x, y, w, h }) => onOneSide(x, y, w, h)) || spots[0];
     if (!spot) return false;
     const { x, y, w, h, turned } = spot;
@@ -2769,7 +3147,19 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltage
     }
   }
 
-  // The voltage each regulator makes, by its output.
+  // Where an M.2 card lies: its outline, and by each post the size of card it is for.
+  for (const { x0, y0, x1, y1, out, posts } of cards) {
+    const [a, b, c, d] = [x0, y0, x1, y1].map((v) => v * CELL);
+    const ends = out[0] ? [out[0] > 0 ? a : c, out[0] > 0 ? c : a] : [out[1] > 0 ? b : d, out[1] > 0 ? d : b];
+    lines.push(out[0] ? [[ends[0], b], [ends[1], b], [ends[1], d], [ends[0], d]] : [[a, ends[0]], [a, ends[1]], [c, ends[1]], [c, ends[0]]]);
+    for (const { text, at: [x, y], side } of posts) {
+      const [px, py] = add(scale([x, y], CELL), add(scale(side, 26), scale(out, -7)));
+      texts.push({ text, x: px, y: py, size: PRINT_SIZE, turned: !side[0] });
+      boxes.push({ x: px, y: py, w: 20, h: 20 });
+    }
+  }
+
+  // The voltage each regulator makes, by its output, and each supply from the main plug.
   for (const { text, places } of voltages) write(text, places);
 
   // The number beside each chip that goes by a name, and each coil (its value is on it).
@@ -2791,20 +3181,34 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltage
   }
 
   // Pin headers: a number by the pin at each end, then the part number and what it is for.
-  const names = HEADER_NAMES.map(([most, list]) => [most, shuffle([...list])]);
+  // Two rows of pins are counted across, odd numbers down one and even down the other.
+  const [names, doubleNames] = [HEADER_NAMES, DOUBLE_NAMES].map((all) => all.map(([most, list]) => [most, shuffle([...list])]));
+  const given = new Set(); // no name twice, though a few are in both lists
   for (const part of chips.filter((other) => other.kind === 'header')) {
-    const upright = part.y1 > part.y0;
-    const count = (upright ? part.y1 - part.y0 : part.x1 - part.x0) / 2 + 1;
+    const { columns: count, rows } = part;
+    const upright = part.sides[0].out[0] !== 0;
     const [x0, y0, x1, y1] = edges(part);
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
     const pins = new Set(allPins(part).map(String));
-    if (pins.has(`${[part.x0, part.y0]}`)) write('1', [upright ? [x0, y0 - 14] : [x0 - 13, y0]]);
-    if (pins.has(`${[part.x1, part.y1]}`)) write(`${count}`, [upright ? [x1, y1 + 14] : [x1 + 13 + (count > 9 ? 2 : 0), y1]]);
-    const name = names.find(([most]) => count <= most)[1].pop();
+    // Its corners: the first and last pin of each row, and what they are numbered.
+    for (const row of rows === 2 ? [0, 1] : [0]) {
+      for (const last of [false, true]) {
+        const [x, y] = upright ? [part.x0 + row * 2, last ? part.y1 : part.y0] : [last ? part.x1 : part.x0, part.y0 + row * 2];
+        if (!pins.has(`${[x, y]}`)) continue;
+        const number = `${last ? (count - 1) * rows + row + 1 : row + 1}`;
+        const away = (upright ? 14 : 13 + (number.length > 1 ? 2 : 0)) * (last ? 1 : -1);
+        write(number, [upright ? [x * CELL, y * CELL + away] : [x * CELL + away, y * CELL]]);
+      }
+    }
+    const list = (rows === 2 ? doubleNames : names).find(([most]) => count <= most)[1];
+    while (list.length && given.has(list[list.length - 1])) list.pop();
+    const name = list.pop();
+    given.add(name);
     for (const text of name ? [`${part.ref} ${name}`, part.ref] : [part.ref]) {
       const half = widthOfText(text) / 2;
       const places = upright
-        ? [[x0, y0 - 25], [x1, y1 + 25], [x0, y0 - 21 - half, true], [x1, y1 + 21 + half, true], ...[2, 3].flatMap((k) => [[x0 + k * CELL, (y0 + y1) / 2, true], [x0 - k * CELL, (y0 + y1) / 2, true]])]
-        : [[x0 - 19 - half, y0], [x1 + 23 + half, y1], ...[2, 3].flatMap((k) => [[(x0 + x1) / 2, y0 - k * CELL], [(x0 + x1) / 2, y0 + k * CELL]])];
+        ? [[mx, y0 - 25], [mx, y1 + 25], [mx, y0 - 21 - half, true], [mx, y1 + 21 + half, true], ...[2, 3].flatMap((k) => [[x1 + k * CELL, my, true], [x0 - k * CELL, my, true]])]
+        : [[x0 - 21 - half, my], [x1 + 23 + half, my], ...[2, 3].flatMap((k) => [[mx, y0 - k * CELL], [mx, y1 + k * CELL]])];
       if (write(text, places)) break;
     }
   }
@@ -2839,16 +3243,19 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltage
     }
   }
   for (const part of chips) {
-    if ((part.kind !== 'passive' && part.kind !== 'power' && part.kind !== 'port') || part.row) continue;
+    if (!['passive', 'power', 'port', 'slot', 'ribbon'].includes(part.kind) || part.row) continue;
     if (part.type === 'coil' || (part.numbered && part.type !== 'can')) continue; // done above, or on the part
     const [x0, y0, x1, y1] = edges(part);
     const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
     const half = widthOfText(part.ref) / 2;
-    if (hasBody(part) || part.type === 'plug') {
-      // Clear of what stands out from its body: a port's tabs, the power plug's housing.
-      const out = part.kind === 'port' || part.type === 'plug' ? 9 : 0;
-      const around = (long) => [[mx, y0 - CELL - out], [mx, y1 + CELL + out], [x1 + 8 + out + long, my], [x0 - 8 - out - long, my], [x1 + CELL + out, y0 + long, true], [x0 - CELL - out, y0 + long, true], [x1 + 8 + out + long, y0 + 4], [x1 + 8 + out + long, y1 - 4]];
-      if (part.type !== 'plug' || !write(`${part.ref} ${part.label}`, around(widthOfText(`${part.ref} ${part.label}`) / 2))) write(part.ref, around(half));
+    if (hasBody(part) || HOUSED.has(part.type)) {
+      // Clear of what stands out from its body: a port's tabs, a plug's housing, a slot's latch.
+      const past = part.kind === 'port' || HOUSED.has(part.type) ? 9 : part.kind === 'slot' ? 5 : 0;
+      const named = HOUSED.has(part.type) || part.kind === 'slot' || part.kind === 'ribbon'; // the name goes with the number
+      const around = (long, out = past) => [[mx, y0 - CELL - out], [mx, y1 + CELL + out], [x1 + 8 + out + long, my], [x0 - 8 - out - long, my], [x1 + CELL + out, y0 + long, true], [x0 - CELL - out, y0 + long, true], [x1 + 8 + out + long, y0 + 4], [x1 + 8 + out + long, y1 - 4]];
+      // (Its name may be a little further off, where a line runs close round it.)
+      const full = widthOfText(`${part.ref} ${part.label}`) / 2;
+      if (!named || !write(`${part.ref} ${part.label}`, [0, 1, 2].flatMap((k) => around(full, past + k * CELL)))) write(part.ref, around(half));
       continue;
     }
     const upright = part.x0 === part.x1;
