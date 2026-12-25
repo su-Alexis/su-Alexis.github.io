@@ -45,6 +45,8 @@ const NET_REACH = 90; // cells: parts further apart are not wired together
 const ROUTE_STEPS = 6000; // A* expansions per trace
 const LAYOUT_TRIES = 24; // layouts tried for one that is open round MKb<3 (planBoard)
 const PHONE_TRIES = 8; // the same on a phone, before the power corner is let in
+const PORT_TRIES = 10; // of those, how many may go by for want of a connector on the edge
+const PORT_ROOM = 8000; // cells in view from which a board should have one: any laptop or tablet
 const ROUTE_BUDGET = 1200000; // A* expansions per board, so a huge screen stays quick
 // Pulse colours, stored by index: 0 rides teal paths, 1 violet ones, 2 power and control
 // lines (toneColour).
@@ -735,13 +737,19 @@ export function planBoard(cols, rows, partCount, seed = null, view = null) {
     // the ring needs to open, so it only goes in once PHONE_TRIES layouts without it have
     // all come out shut (most upright phones; one on its side nearly always opens).
     const phone = Math.min(view ? view.cols : cols, view ? view.rows : rows) < 50;
+    // One without a connector on the edge is passed over too, for a while (PORT_TRIES).
     let kept = null;
+    let best = 0;
     for (let attempt = 0; attempt < (phone ? PHONE_TRIES + 2 : LAYOUT_TRIES); attempt += 1) {
       const extras = !phone || attempt >= PHONE_TRIES;
       const draft = layOut(cols, rows, partCount, view, { phone, extras });
-      const { hero, open } = draft.next().value;
-      if (!kept || hero) kept = draft;
-      if (hero && (open || (phone && extras))) break;
+      const { hero, open, ports } = draft.next().value;
+      const worth = (open ? 2 : 0) + (ports ? 1 : 0);
+      if (!kept || (hero && worth >= best)) {
+        kept = draft;
+        best = hero ? worth : 0;
+      }
+      if (best === 3 || (best === 2 && attempt >= PORT_TRIES) || (hero && phone && extras)) break;
     }
     return kept.next().value;
   } finally {
@@ -2013,12 +2021,13 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   }
   // The same for a port's chip that got nowhere: from it, or from what it is wired to.
   for (const { reached } of portsCutOff({ chips: parts, traces })) [...reached].some((part) => joins(part) && inland(part, 10, reached));
-  // Every computer's and tablet's board has a connector on its edge. (A big power corner
-  // left no room for one on about one laptop board in sixty.)
-  const portless = Math.min(seenCols, seenRows) >= 60 && !parts.some((part) => part.kind === 'port');
   yield {
     hero: Boolean(cpu && cpu.hero),
-    open: !portless && shutIn({ chips: parts, traces }).length === 0 && portsCutOff({ chips: parts, traces }).length === 0,
+    // Every computer's and tablet's board should have a connector on its edge. (A big power
+    // corner left no room for one on about one laptop board in sixty.) Not asked of a tall,
+    // narrow window: one seldom fits there, and every layout tried costs time.
+    ports: seenCols * seenRows < PORT_ROOM || parts.some((part) => part.kind === 'port'),
+    open: shutIn({ chips: parts, traces }).length === 0 && portsCutOff({ chips: parts, traces }).length === 0,
   };
   finish(parts.slice());
 
