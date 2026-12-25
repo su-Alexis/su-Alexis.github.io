@@ -6,14 +6,15 @@
 // Laid out like a real routed board (owner requests, October 14, 2026, with a real board
 // layout as the reference: traces must connect things, nothing scattered at random, no
 // bare pads, no big empty patches). planBoard() works on a grid, in this order:
-//   1. Parts: MKb<3 first, then the power corner (owner request, December 24, 2026): the
-//      connector the current comes in by, a row of transistor, coil and capacitor for each
-//      phase, and the controller that switches them in turn (powerCorner). By MKb<3's
-//      PCH go its BIOS chip, its crystal and its coin cell, and along the left or top edge
-//      a row of connectors, each with its protection or transformer and the chip that
-//      runs it (portRow; owner request, December 24, 2026). Mounting holes take the
-//      corners that are left. Then the quad (QFP) and small outline (SOIC) chips and pin
-//      headers, spread out, and a reset button by an edge.
+//   1. Parts: MKb<3 first, in the window's bottom right, and the board's name plate, in
+//      its bottom left (namePlate). Then the power corner (owner request, December 24,
+//      2026): the connector the current comes in by, a row of transistor, coil and
+//      capacitor for each phase, and the controller that switches them in turn
+//      (powerCorner). By MKb<3's PCH go its BIOS chip, its crystal and its coin cell, and
+//      along the left or top edge a row of connectors, each with its protection or
+//      transformer and the chip that runs it (portRow; owner request, December 24, 2026).
+//      Mounting holes take the corners that are left. Then the quad (QFP) and small
+//      outline (SOIC) chips and pin headers, spread out, and a reset button by an edge.
 //   2. Nets: each part is wired to its nearest neighbours. The facing sides of two parts
 //      are joined pin to pin by a bundle of traces, routed by a small A* maze router that
 //      only turns 45 degrees at a time and prefers to run alongside traces already laid,
@@ -45,6 +46,7 @@ const NET_REACH = 90; // cells: parts further apart are not wired together
 const ROUTE_STEPS = 6000; // A* expansions per trace
 const LAYOUT_TRIES = 24; // layouts tried for one that is open round MKb<3 (planBoard)
 const PHONE_TRIES = 8; // the same on a phone, before the power corner is let in
+const PORT_LOOKS = 5; // how hard to look for room for all three connectors, then two, then one
 const PORT_TRIES = 10; // of those, how many may go by for want of a connector on the edge
 const PORT_ROOM = 8000; // cells in view from which a board should have one: any laptop or tablet
 const ROUTE_BUDGET = 1200000; // A* expansions per board, so a huge screen stays quick
@@ -103,6 +105,14 @@ const BEADS = [2, 5]; // chips on a board with a ferrite bead on their supply
 // The board's own name plate, once a board. All invented. 4226 is a date code, week 42 of
 // 2026; the serial number is new on every boot. The owner approved the wording (December 24, 2026).
 export const PLATE = Object.freeze({ name: 'WAFF-MB1', revision: 'REV 4.2', date: '4226', cols: 13, rows: 5 });
+// Where it goes, in cells from the window's left and bottom edges (owner request, December
+// 24, 2026: always the bottom left). The bottom is just above where minimized shells wait
+// as title bars (taskSlot in ui/terminal-ui.js: up to 38 px).
+const PLATE_AT = Object.freeze({ left: 3, bottom: 5 });
+// Kept free round it, in cells. The copper stops a cell short of any wire or part, so it
+// takes two for the plate to lie on solid copper with some to spare all round (owner
+// report, December 24, 2026: it hung over the copper's edge).
+const PLATE_MARGIN = 2;
 
 // What sits on a grid point.
 const FREE = 0;
@@ -1210,13 +1220,15 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   // rows), so the same plan serves every corner.
   function powerCorner() {
     const big = Math.min(seenCols, seenRows) >= 60;
-    for (let tries = 0; tries < 48; tries += 1) {
+    for (let tries = 0; tries < 120; tries += 1) {
       const phases = Math.max(2, (big ? randInt(3, 4) : 3) - Math.floor(tries / 12));
       const size = big && tries < 24 && random() < 0.4 ? 6 : 4; // coil, cells
       // Rows far enough apart for a controller line to turn out from between two transistors
       // and run down the lane.
       const pitch = size === 6 ? 9 : 8;
-      const [right, bottom] = [[0, 0], [1, 0], [0, 1]][randInt(0, 2)];
+      // On a laptop's short board the bottom left is tried more often: it is harder to fit
+      // beside the name plate, and at the top it leaves little edge for the connectors.
+      const [right, bottom] = [[0, 0], [1, 0], [0, 1], [0, 1], [0, 1]][randInt(0, seenRows < 80 ? 4 : 2)];
       const level = random() < 0.6; // the current runs across the board, not down it
       const flow = level ? [right ? -1 : 1, 0] : [0, bottom ? -1 : 1];
       const lane = turn90(flow, sign());
@@ -1243,7 +1255,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       const [v0, v1] = [-size / 2 - 3, (phases - 1) * pitch + size / 2 + 1];
       const [across, down] = [seenCols, seenRows];
       const wide = level ? down : across;
-      const inset = randInt(3, Math.max(3, Math.round((wide - (v1 - v0)) * 0.2)));
+      // In the bottom left it starts just past the name plate: above it, or to its right.
+      const past = !plate || right || !bottom ? 0 : (level ? seenRows - plate.y0 : plate.x1) + PLATE_MARGIN - 1;
+      const inset = past + randInt(3, Math.max(3, Math.round((wide - past - (v1 - v0)) * 0.2)));
       const edge = randInt(3, 5);
       const far = level ? bottom : right; // the box is held to the far end of the other edge
       const forward = lane[0] + lane[1] > 0;
@@ -1397,13 +1411,13 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   function portRow(most) {
     const names = shuffle(Object.keys(PORTS));
     const roomy = Math.min(seenCols, seenRows) >= 80;
-    for (let tries = 0; tries < 60; tries += 1) {
+    for (let tries = 0; tries < 60 * PORT_LOOKS; tries += 1) {
       const top = random() < 0.5;
       const into = top ? [0, 1] : [1, 0];
       const back = scale(into, -1);
       const at = (u, v) => (top ? [v, u] : [u, v]);
       const [length, depth] = top ? [seenCols, seenRows] : [seenRows, seenCols];
-      const count = Math.max(1, Math.min(most, 3 - Math.floor(tries / 20)));
+      const count = Math.max(1, Math.min(most, 3 - Math.floor(tries / (20 * PORT_LOOKS))));
       const row = names.slice(0, count).map((name) => {
         const spec = PORTS[name];
         const lines = roomy && tries < 14 && random() < 0.6 ? spec.wide : spec.lines;
@@ -1579,14 +1593,16 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
 
   // Real boards are screwed down at the corners first (owner request, December 24, 2026):
   // a hole in each corner of the window, or as near to it as there is room. MKb<3's lines
-  // often have the bottom right to themselves.
+  // often have the bottom right to themselves, and the name plate has the bottom left, so
+  // that hole goes just above it.
   function cornerHoles() {
     const spots = [];
-    for (let i = 4; i <= 13; i += 1) for (let j = 4; j <= 13; j += 1) spots.push([i, j]);
+    for (let i = 4; i <= 17; i += 1) for (let j = 4; j <= 17; j += 1) spots.push([i, j]);
     spots.sort((a, b) => Math.max(...a) - Math.max(...b) || a[0] + a[1] - b[0] - b[1]);
     for (const [right, bottom] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
       const place = ([i, j]) => [right ? seenCols - i : i, bottom ? seenRows - j : j];
-      const spot = spots.map(place).find(([x, y]) => spotIsFree(grid, x - 2, y - 2, x + 2, y + 2, 1));
+      const reach = bottom && !right ? 17 : 13;
+      const spot = spots.filter((at) => Math.max(...at) <= reach).map(place).find(([x, y]) => spotIsFree(grid, x - 2, y - 2, x + 2, y + 2, 1));
       if (spot) drill(...spot);
     }
   }
@@ -1618,16 +1634,22 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     }
   }
 
-  // Room for the board's name plate (PLATE): in view and toward an edge, clear of the
-  // middle, where the page's own text sits.
+  // Room for the board's name plate (PLATE_AT), claimed before anything but MKb<3 and the
+  // chips beside it, so everything else goes round it. Only where those already hold the corner
+  // (a small window: their rules come first) is it lifted up the left edge, as little as
+  // will do, or left out.
   function namePlate() {
     const [w, h] = [PLATE.cols, PLATE.rows];
-    for (let tries = 0; tries < 80; tries += 1) {
-      const reach = tries < 40 ? 0.2 : 0.45; // how far in from the side it may go
-      const side = randInt(3, Math.max(3, Math.round(seenCols * reach) - w));
-      const x0 = random() < 0.5 ? side : seenCols - side - w;
-      const y0 = randInt(3, seenRows - h - 3);
-      if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 1)) return reserve(x0, y0, x0 + w, y0 + h);
+    const x0 = PLATE_AT.left;
+    const lowest = seenRows - PLATE_AT.bottom - h;
+    for (let y0 = lowest; y0 >= seenRows / 2; y0 -= 1) {
+      if (!spotIsFree(grid, x0, y0, x0 + w, y0 + h, PLATE_MARGIN)) continue;
+      const box = reserve(x0, y0, x0 + w, y0 + h);
+      for (let x = x0 - PLATE_MARGIN; x <= x0 + w + PLATE_MARGIN; x += 1) {
+        for (let y = y0 - PLATE_MARGIN; y <= y0 + h + PLATE_MARGIN; y += 1) grid.set(x, y, KEEP);
+      }
+      box.lifted = y0 < lowest;
+      return box;
     }
     return null;
   }
@@ -1769,6 +1791,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   };
   const between = (lo, hi) => randInt(lo, Math.max(lo, hi));
   let cpu = null;
+  let plate = null; // the name plate's box
   let circle = null; // MKb<3 and its neighbours
   let reachOn = null;
   let reachOut = null; // MKb<3's neighbours' way out to the board (set below)
@@ -1844,6 +1867,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
           : place(makeChip(cpu.x0 - gap2 - s, cpu.y0 + Math.min(along, Math.max(0, cpu.y1 - cpu.y0 - s)), s, s, true), 3, 'PCH');
       }
       cpu.companions = [...memory, ...(companion ? [companion] : [])];
+      // Before its lines: now and then a bus on its way off the bottom edge came over here.
+      if (!phone) plate = namePlate();
       for (const chip of memory) connect(cpu, chip, false, true);
       if (companion) connect(cpu, companion, false, true); // a second bundle comes later (below)
       // Its right and bottom sides run off the screen's edges now, before anything else
@@ -1859,6 +1884,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       }
     }
   }
+  if (!phone && !(cpu && cpu.hero)) plate = namePlate();
   // A phone rarely has room for both; its power corner comes first.
   if (extras) {
     powerCorner();
@@ -1866,7 +1892,6 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   }
   if (!phone) cornerHoles();
   if (!phone) alignmentMarks();
-  const plate = phone ? null : namePlate();
   // A repeated block: identical small chips in a grid (the rows of identical modules on
   // a real board), somewhere still free.
   for (let tries = 0; tries < 30; tries += 1) {
@@ -2052,7 +2077,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   for (let attempt = 0; attempt < 200 && holes.length < Math.max(2, Math.round(area / 5000)); attempt += 1) {
     const x = randInt(4, cols - 4);
     const y = randInt(4, rows - 4);
-    if (!isReserved(x, y, 3) && spotIsFree(grid, x - 2, y - 2, x + 2, y + 2, 1)) drill(x, y);
+    if (!isReserved(x, y, 3 + PLATE_MARGIN) && spotIsFree(grid, x - 2, y - 2, x + 2, y + 2, 1)) drill(x, y);
   }
   // Copper pour: every free point at least a cell clear of everything else, as one
   // sheet around the parts and traces; specks too small to read as copper stay bare.
@@ -2196,7 +2221,8 @@ function numberParts(parts) {
 //   arrows  the mark by a chip's first pin, three corners each
 //   plate   the board's name plate: its box, serial number and bar code
 // A text goes in the first of its places that is clear of every wire, pad, part, via and
-// other text, or it is left out, as on a crowded real board. MKb<3 has no print: its look
+// other text, or it is left out, as on a crowded real board. Places right on the copper or
+// right off it come before those across its edge. MKb<3 has no print: its look
 // is settled. tests/bg-circuit.test.mjs checks all of it.
 function printBoard(grid, { chips, traces, holes, vias, reserved, plate }) {
   const texts = [];
@@ -2219,17 +2245,31 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate }) {
     return boxes.every((box) => Math.abs(box.x - x) * 2 >= box.w + w + 3 || Math.abs(box.y - y) * 2 >= box.h + h + 3);
   }
   const widthOfText = (text, size = PRINT_SIZE) => text.length * size * 0.62;
+  // Is a box all on the copper pour, or all off it? (Each pour point fills its cell.)
+  function onOneSide(x, y, w, h) {
+    const cell = (v) => Math.round(v / CELL);
+    let poured = 0;
+    let all = 0;
+    for (let gx = cell(x - w / 2); gx <= cell(x + w / 2); gx += 1) {
+      for (let gy = cell(y - h / 2); gy <= cell(y + h / 2); gy += 1) {
+        all += 1;
+        if (grid.get(gx, gy) === POUR) poured += 1;
+      }
+    }
+    return !poured || poured === all;
+  }
   // Prints `text` at the first clear one of `places`, each [x, y, turned].
   function write(text, places, size = PRINT_SIZE) {
     const long = widthOfText(text, size);
-    for (const [x, y, turned = false] of places) {
-      const [w, h] = turned ? [size, long] : [long, size];
-      if (!clear(x, y, w, h)) continue;
-      boxes.push({ x, y, w, h });
-      texts.push({ text, x, y, size, turned });
-      return true;
-    }
-    return false;
+    const spots = places
+      .map(([x, y, turned = false]) => ({ x, y, turned, w: turned ? size : long, h: turned ? long : size }))
+      .filter(({ x, y, w, h }) => clear(x, y, w, h));
+    const spot = spots.find(({ x, y, w, h }) => onOneSide(x, y, w, h)) || spots[0];
+    if (!spot) return false;
+    const { x, y, w, h, turned } = spot;
+    boxes.push({ x, y, w, h });
+    texts.push({ text, x, y, size, turned });
+    return true;
   }
 
   // What is drawn round the parts first, so that no text lands on it: chips' and coils'

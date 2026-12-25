@@ -1731,6 +1731,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
         return right >= CELL && right <= 14 * CELL && bottom >= CELL && bottom <= 20 * CELL;
       };
 
+      // The same for the name plate, in the bottom left (unless a small window lifted it).
+      const plateInCorner = (h) => {
+        const plate = print && print.plate;
+        if (!plate || plate.lifted) return true;
+        const bottom = h - plate.y1 * CELL;
+        return bottom >= CELL && bottom <= 20 * CELL;
+      };
+
       const view = {
         resize(w, h) {
           width = w;
@@ -1751,7 +1759,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
             return;
           }
           const ratio = Math.min(window.devicePixelRatio || 1, 2);
-          if (w <= boardW && h <= boardH && ratio === boardRatio && heroInCorner(w, h)) return;
+          if (w <= boardW && h <= boardH && ratio === boardRatio && heroInCorner(w, h) && plateInCorner(h)) return;
           window.clearTimeout(rebuild);
           rebuild = window.setTimeout(() => {
             build();

@@ -761,6 +761,8 @@ test('a phone gets a small power corner where it fits, never in MKb<3\'s way', (
 const PORT_CHIP = { usb: ['D', 'HUB'], hdmi: ['D', 'GPU'], lan: ['T', 'NIC'] };
 const WINDOWS = [[192, 95], [137, 63], [154, 73], [82, 111], [118, 75]];
 const edgeBoards = WINDOWS.flatMap(([cols, rows]) => Array.from({ length: 6 }, (_, i) => ({ cols, rows, where: `${cols}x${rows}, seed ${i + 1}`, ...planBoard(cols, rows + 13, 20, i + 1, { cols, rows }) })));
+// Tall, narrow windows on a big screen, where MKb<3 leaves the least room for the rest.
+const narrowBoards = Array.from({ length: 12 }, (_, i) => ({ cols: 64, rows: 95, where: `64x95, seed ${i + 1}`, ...planBoard(192, 108, 28, i + 1, { cols: 64, rows: 95 }) }));
 const linesFrom = (board, a, b) => board.traces.filter((t) => t.chip === a && t.end === b);
 const named = (board, label) => board.chips.find((part) => part.label === label);
 
@@ -1074,7 +1076,24 @@ test('a row of vias runs just inside the top and left edges, and three fiducials
   assert.ok(share.reduce((n, v) => n + v, 0) / share.length > 0.4, 'about half the way along, on average');
 });
 
-test('each computer\'s board has one name plate in view, new every boot, with nothing on it that is a real mark', () => {
+test('labels lie on the copper or off it, seldom across its edge', () => {
+  let across = 0;
+  let all = 0;
+  for (const board of printed) {
+    const pour = new Set(board.pours.map((point) => `${point}`));
+    for (const { text, x, y, size, turned } of board.print.texts) {
+      const long = text.length * size * 0.62;
+      const [w, h] = turned ? [size, long] : [long, size];
+      const cells = [];
+      for (let gx = Math.round((x - w / 2) / PX); gx <= Math.round((x + w / 2) / PX); gx += 1) for (let gy = Math.round((y - h / 2) / PX); gy <= Math.round((y + h / 2) / PX); gy += 1) cells.push(pour.has(`${[gx, gy]}`));
+      all += 1;
+      if (new Set(cells).size > 1) across += 1;
+    }
+  }
+  assert.ok(across / all < 0.1, `${across} of ${all}`);
+});
+
+test('each computer\'s board has one name plate, always in the bottom left, new every boot, with nothing on it that is a real mark', () => {
   const serials = new Set();
   for (const board of edgeBoards) {
     const { plate } = board.print;
@@ -1082,6 +1101,18 @@ test('each computer\'s board has one name plate in view, new every boot, with no
     assert.ok(plate.x0 >= 0 && plate.y0 >= 0 && plate.x1 <= board.cols && plate.y1 <= board.rows, `in view, ${board.where}`);
     assert.match(plate.serial, /^S\/N [0-9A-F]{4}-[0-9A-F]{4}$/);
     serials.add(plate.serial);
+    // Always the window's bottom left (owner request, December 24, 2026), just above where
+    // minimized shells wait: up to 38 px from the bottom.
+    assert.ok(!plate.lifted && plate.x0 === 3 && board.rows - plate.y1 === 5, `in its corner (${plate.x0}, ${plate.y1}), ${board.where}`);
+  }
+  for (const board of [...edgeBoards, ...narrowBoards]) {
+    const { plate } = board.print;
+    if (!plate) continue; // MKb<3 and its memory come first in a very narrow window
+    assert.equal(plate.x0, 3, `never far from it, ${board.where}`);
+    // On solid copper, with some to spare all round (owner report, December 24, 2026: it
+    // hung over the copper's edge on three boards in four).
+    const pour = new Set(board.pours.map((point) => `${point}`));
+    for (let x = plate.x0 - 1; x <= plate.x1 + 1; x += 1) for (let y = plate.y0 - 1; y <= plate.y1 + 1; y += 1) assert.ok(pour.has(`${[x, y]}`), `copper at ${x},${y}, ${board.where}`);
   }
   assert.equal(serials.size, edgeBoards.length, 'a serial number each');
   // A certification mark is a legal claim, not decoration.
