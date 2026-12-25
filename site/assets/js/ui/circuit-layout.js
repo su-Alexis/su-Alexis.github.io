@@ -1512,7 +1512,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   //
   //   trunk            the incoming supply, one wide copper area running past all of them,
   //                    fed from the power plane by the vias packed in at its head
-  //   chip             switches the supply on and off, a capacitor on its input
+  //   chip             switches the supply on and off, a capacitor right by its supply pins:
+  //                    it gives the chip the sharp gulps of current it takes, so the way
+  //                    round through it has to be short (owner request, December 24, 2026)
   //   coil             smooths that into a steady, lower voltage
   //   output           a copper area with three capacitors on it, and vias down to a plane
   //                    of its own, which the chips it feeds take their supply from
@@ -1527,7 +1529,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     for (let count = most; count >= 1; count -= 1) {
       const alone = count === 1;
       const wide = alone ? 4 : count; // the trunk, in cells along u
-      const chipAt = wide + (alone ? 1 : 2);
+      const chipAt = wide + (alone ? 1 : 3); // room for that capacitor between the two
       const last = (count - 1) * REGULATOR_PITCH;
       const [v0, v1] = [alone ? -3 : -6, last + 5];
       const long = chipAt + REGULATOR_LONG;
@@ -1574,7 +1576,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
       const trunk = makeArea(at);
       const taken = []; // what the trunk's packed vias keep clear of
       if (alone) trunk.cover(0, -1, chipAt - 1, 1);
-      else trunk.cover(0, v0, wide - 1, last + 4);
+      else trunk.cover(0, v0, wide - 1, last + 1);
       for (let i = 0; i < count; i += 1) {
         const v = i * REGULATOR_PITCH;
         const chip = makePower('reg', [at(chipAt, v - 2), at(chipAt + 4, v + 2)], [
@@ -1603,8 +1605,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
         regulatorNumber += 1;
         trunk.area.lines.push(supply);
         taken.push(...cellsOf(supply.points));
-        if (!alone) trunk.cover(wide - 1, v - 1, chipAt - 1, v + 1);
-        taken.push(alone ? across(3, 2, lane) : across(wide, v + 4, flow));
+        // (Well into the strip, so the cut corners of the two leave no notch between them.)
+        if (!alone) trunk.cover(wide - 2, v - 1, chipAt - 1, v + 1);
+        taken.push(across(chipAt - 2, v + 2, lane));
         // The output, and what stands on it.
         const output = makeArea(at);
         output.cover(chipAt + 13, v - 2, chipAt + 17, v + 2);

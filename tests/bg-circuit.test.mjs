@@ -785,6 +785,14 @@ test('every computer and tablet has voltage regulators: supply, chip, coil, outp
       // The output: a copper area with the end of the sense line and three capacitors on it.
       const area = board.areas.find((one) => one.lines.includes(last));
       const covered = new Set(area.cells.map(String));
+      // The capacitor on its supply (owner request, December 24, 2026: right by the chip): on
+      // the same copper as the supply pins, two or three cells from them, and then to ground.
+      const strip = new Set(board.areas.find((one) => one.lines.includes(supply)).cells.map(String));
+      const [px, py] = supply.points[0];
+      const input = typed(board, 'cap').filter((cap) => cap.sides.some(({ pins: [[x, y]] }) => Math.hypot(x - px, y - py) < 2.5));
+      assert.equal(input.length, 1, `a capacitor right by its supply pins, ${board.where}`);
+      const feet = board.traces.filter((t) => t.chip === input[0]).map((t) => strip.has(`${t.points[t.points.length - 1]}`));
+      assert.deepEqual(feet.sort(), [false, true], 'one end on the supply, the other to ground');
       assert.ok(!outputs.has(area), 'each has its own');
       outputs.add(area);
       assert.ok(covered.has(`${probe.points[probe.points.length - 1]}`), 'measured at the output');
