@@ -1501,7 +1501,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, kind }) {
   function expansion(plans, top) {
     const into = top ? [0, 1] : [1, 0];
     for (const names of plans) {
-      for (let tries = 0; tries < 160; tries += 1) {
+      for (let tries = 0; tries < 600; tries += 1) { // most are turned down at once
         const size = randInt(9, 10);
         const [hx, hy] = [randInt(4, seenCols - size - 4), randInt(4, seenRows - size - 4)];
         if (!spotIsFree(grid, hx, hy, hx + size, hy + size, 3)) continue;
@@ -2403,40 +2403,43 @@ function* layOut(cols, rows, partCount, view, { phone, extras, kind }) {
   if (!phone) cornerHoles();
   if (!phone) alignmentMarks();
   for (const box of bare) hold(box); // (after those: the ports may stand by a corner)
-  // The regulators go by the power corner, and on a big screen some more elsewhere. A
-  // laptop's or tablet's board has room for two, once its repeated block is in; a phone's
-  // has none to spare.
   const room = seenCols * seenRows;
   const roomy = room >= 15000;
-  // Then what makes it the kind of board it is (KINDS). On a smaller one that comes before the
-  // block; its room for the rest is short, so they take turns at being first.
+  // A router's network ports leave no need for slots, and a laptop has none for tall cards.
+  const slots = () => {
+    if (kind === 'router') return;
+    // Every other board has a drive, as nearly all real ones do (owner request, December 25,
+    // 2026), and on a big one a slot for a card beside it, not always the same one. Slots
+    // without a drive are only for a board with no room to lay one flat.
+    const pairs = roomy ? shuffle(['PCIE X16', 'PCIE X4', 'PCIE X1']).map((name) => [name, 'M.2']) : [];
+    expansion(kind === 'laptop' ? [['M.2']] : [...pairs, ['M.2'], ...(roomy ? [['PCIE X4']] : []), ['PCIE X1']], portsOnTop);
+  };
   const radio = kind === 'router' || kind === 'laptop' ? () => radioGroup(kind === 'router') : null;
+  // What makes it the kind of board it is (KINDS). On a smaller one a radio comes before
+  // anything else, and next the drive: they need the most room, and there is little of it.
+  // (A server's drive waits for its regulators, which its row of lights is for.)
   if (!roomy && radio) radio();
-  else if (!roomy) repeatedBlock();
+  if (!roomy && !phone && kind !== 'server') slots();
+  if (phone) repeatedBlock();
+  // The regulators go by the power corner, and on a big screen some more elsewhere. A
+  // laptop's or tablet's board has room for two at most; a phone's has none to spare.
   if (!phone) regulators(roomy ? randInt(3, 4) : 2, power || [0, 0]);
   if (!phone && room >= TWO_COLUMNS) regulators(randInt(1, 3), [randInt(0, seenCols), randInt(0, seenRows)]);
   if (kind === 'server') railLights(power || [0, 0]);
   if (roomy && radio) radio();
   if (kind === 'server') managementChip();
-  // A router's network ports leave no need for slots, and a laptop has none for tall cards.
-  const slots = () => {
-    if (kind === 'router') return;
-    const pair = shuffle([['PCIE X16', 'M.2'], ['PCIE X4', 'M.2'], ['PCIE X16', 'PCIE X1'], ['PCIE X4', 'PCIE X1']]);
-    const plans = roomy ? [...pair, ...shuffle([['M.2'], ['PCIE X4']]), ['PCIE X1']] : [['M.2'], ['PCIE X1']];
-    expansion(kind === 'laptop' ? [['M.2']] : plans, portsOnTop);
-  };
   const memory = () => { if (kind !== 'server') memoryBus(); };
   if (!phone && roomy) {
     if (kind === 'laptop') slots(); // its one, for the drive: not to be crowded out
     memory();
     repeatedBlock();
-    if (kind !== 'laptop') slots();
+    if (kind !== 'laptop') slots(); // (tried again without one: `ports` below)
     if (kind !== 'router') edgeConnectors(room >= TWO_COLUMNS ? 3 : 2, portsOnTop);
   } else if (!phone) {
     // A smaller board has room for one or two of these, not the same ones every time.
-    for (const make of random() < 0.6 ? [memory, slots] : [slots, memory]) make();
+    if (kind === 'server') slots();
+    for (const make of shuffle([memory, repeatedBlock])) make();
     if (kind !== 'router') edgeConnectors(1, portsOnTop);
-    if (radio) repeatedBlock();
   }
   // Pin headers on the edges, lying along them, most of them in two rows.
   const connectors = randInt(...set.headers);
@@ -2586,9 +2589,11 @@ function* layOut(cols, rows, partCount, view, { phone, extras, kind }) {
     // Every computer's and tablet's board should have a connector on its edge. (A big power
     // corner left no room for one on about one laptop board in sixty.) Not asked of a tall,
     // narrow window: one seldom fits there, and every layout tried costs time. The same goes
-    // for a regulator, and for what makes it the kind of board it is.
+    // for a regulator, and for what makes it the kind of board it is. A full-size one but a
+    // router's has its drive as well.
     ports: seenCols * seenRows < PORT_ROOM || (parts.some((part) => part.kind === 'port') && parts.some((part) => part.type === 'reg')
-      && (!radio || frames.length > 0) && (kind !== 'server' || parts.some((part) => part.label === 'BMC'))),
+      && (!radio || frames.length > 0) && (kind !== 'server' || parts.some((part) => part.label === 'BMC'))
+      && (!roomy || kind === 'router' || parts.some((part) => part.type === 'm2'))),
     open: shutIn({ chips: parts, traces }).length === 0 && portsCutOff({ chips: parts, traces }).length === 0,
   };
   finish(parts.slice());

@@ -1146,7 +1146,9 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
     }
   }
   assert.deepEqual(Object.keys(seen).sort(), ['M.2', 'PCIE X1', 'PCIE X16', 'PCIE X4'], JSON.stringify(seen));
-  for (const board of roomyBoards) assert.equal(board.chips.some((part) => part.type === 'pcie' || part.type === 'm2'), board.kind !== 'router', `on every full-size board but a router's, ${board.where}`);
+  // Owner request, December 25, 2026: a desktop's board had come up without a drive. (Not
+  // asked of a smaller one, which cannot always lay one flat.)
+  for (const board of roomyBoards) assert.equal(board.chips.some((part) => part.type === 'm2'), board.kind !== 'router', `a drive on every full-size board but a router's, ${board.where}`);
 });
 
 // Owner request, December 25, 2026: an empty M.2 slot looked odd, so there is a drive in it.
@@ -1781,7 +1783,7 @@ test('each kind of board has only the parts that belong on it', () => {
     server: ['hdmi', 'antenna', 'coax', 'ribbon', 'digits', 'SWITCH', 'RADIO', 'GPU', 'CODEC'],
     router: ['usb', 'hdmi', 'slot', 'sata', 'atx', 'fan', 'coax', 'ribbon', 'digits', 'BMC', 'GPU', 'CODEC'],
   };
-  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'] };
+  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'] };
   for (const board of [...desktops, ...edgeBoards, ...narrowBoards]) for (const what of never[board.kind]) assert.ok(!has(board, what), `no ${what} on a ${board.kind}'s`);
   for (const [kind, odd] of [['server', /AUDIO|LPT/], ['router', /AUDIO|LPT|FPANEL|USB/]]) {
     for (const board of ofKind(kind)) for (const { text } of board.print.texts.filter((one) => /^J\d+ /.test(one.text))) assert.doesNotMatch(text, odd, `on a ${kind}'s`);
@@ -1921,7 +1923,7 @@ test('a server has a light for each voltage its regulators make, always on, with
     found += 1;
     assert.ok(lights.length >= 2 && lights.length <= 6 && lights.every((light) => light.steady), 'steady');
     const names = board.print.texts.map(({ text }) => text);
-    const made = ['5V', '3V3', '2V5', '1V8', '1V2'].filter((rail) => names.includes(rail));
+    const made = ['5V', '3V3', '2V5', '1V8', '1V2', '1V05'].filter((rail) => names.includes(rail));
     assert.ok(made.length >= 2, `their names (${made})`);
     for (const light of lights) {
       const lead = board.traces.find((t) => t.end === light);
