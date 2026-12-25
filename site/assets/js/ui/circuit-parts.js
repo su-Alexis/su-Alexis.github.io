@@ -132,8 +132,8 @@ export function makeChip(x0, y0, w, h, quad) {
 }
 
 // Parts with a solid body that traces must go round (the rest are rows of pads).
-const BODIED = new Set(['qfp', 'soic', 'bga', 'slot', 'ribbon']);
-export const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk'].includes(part.type) || (part.kind === 'power' && !HOUSED.has(part.type));
+const BODIED = new Set(['qfp', 'soic', 'bga', 'slot', 'ribbon', 'antenna', 'coax']);
+export const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk', 'digits'].includes(part.type) || (part.kind === 'power' && !HOUSED.has(part.type));
 // The small parts that stand on a supply line, not on a signal.
 export const ON_SUPPLY = new Set(['cap', 'bulk', 'bead']);
 
@@ -167,6 +167,21 @@ export function makeBga(x0, y0, n) {
 // and one more, by the PCH: `cell`, the coin cell that keeps its clock (coinCell).
 export function makePower(type, corners, sides) {
   return { kind: 'power', type, ...boxOf(corners), sides, label: '' };
+}
+
+// An antenna made of the board's own copper (radioGroup in circuit-layout.js): a ribbon folded
+// up and down along the edge, on two legs. One is fed by the radio, the other goes to ground.
+// `at` turns u, in from the edge, and w, along it from the legs, into cells; `ribbon` is for
+// drawing it, in cells.
+export const ANTENNA = Object.freeze({ deep: 6, long: 8, feed: 2 }); // its pins' u, its length, its fed leg
+export function makeAntenna(at, out) {
+  const { deep, long, feed } = ANTENNA;
+  const folds = [[deep, 0], [1, 0], [1, 4], [4, 4], [4, 6], [1, 6], [1, long], [4, long]];
+  return {
+    kind: 'antenna', type: 'antenna', fixed: true, ...boxOf([at(1, 0), at(deep - 1, long)]),
+    sides: [{ out, pins: [at(deep, feed), at(deep, 0)] }], label: '',
+    ribbon: [folds, [[deep, feed], [1, feed]]].map((line) => line.map(([u, w]) => at(u, w))),
+  };
 }
 
 // The box between two opposite corners, given in any order.
@@ -262,6 +277,7 @@ export function makeHeader(x0, y0, count, vertical, { rows = 1, key = -1 } = {})
 //   crystal  a chip's clock source (makeCrystal), with a solid body
 //   button   the reset button (resetButton), with a solid body too
 //   fan      a fan's plug, four pins in a housing (fanHeaders)
+//   digits   two seven-segment digits, for the board's boot codes (codeDisplay)
 // Those that stand side by side with one label for all of them share a list, `row`.
 // This one sits between `near` and `far`, two cells apart along `out`.
 export function makePassive(near, out, type = 'res') {
@@ -359,10 +375,11 @@ export function spotIsFree(grid, x0, y0, x1, y1, pad) {
   return true;
 }
 
-// A random main or gap-filling part, placed at a random spot (not yet checked).
-export function randomPart(grid, small) {
+// A random main or gap-filling part, placed at a random spot (not yet checked). `pinned`: the
+// share of the main ones that are pin headers.
+export function randomPart(grid, small, pinned = 0.18) {
   const roll = random();
-  if (!small && roll < 0.18) {
+  if (!small && roll < pinned) {
     const rows = random() < 0.5 ? 2 : 1;
     const count = rows === 2 ? randInt(4, 6) : randInt(4, 10);
     const vertical = random() < 0.5;
