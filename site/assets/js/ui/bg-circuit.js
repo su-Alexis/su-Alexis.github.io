@@ -31,6 +31,7 @@ const MAX_PARTS = 40;
 const MAX_PULSES = 240; // data on the nets
 const MAX_AMBIENT = 110; // pulses on stubs, resistors and escaping buses at once
 const PHASE_STEP = [0.26, 0.34]; // seconds between one phase of the power corner and the next, fixed for a board
+const REGULATOR_ROUND = [1.7, 2.3]; // seconds for all the voltage regulators to take a turn, fixed for a board
 const CLOCK_TICK = [0.5, 0.9]; // seconds between a crystal's ticks, fixed for each crystal
 const FOLLOW_CYCLE = [8, 10]; // the same, for a small part's far side: it mostly follows its near side
 const AMBIENT_CYCLE = [5, 7.5]; // seconds for a part to light each of those once (busier, October 16)
@@ -100,13 +101,19 @@ function heroFlow(trace) {
 // from it, as the chip switches the light; and the power corner's ('power') only run on
 // from the connector or the controller, phase by phase. The coin cell's line only runs
 // away from the cell ('drive' again) and the reset button's only in to its chip
-// ('press'). null: the ordinary rules.
+// ('press'). The voltage regulators ('power' too) take their supply in, then run on to
+// their output; the line that senses it has its direction set by the layout (`flow`).
+// null: the ordinary rules.
 const OUTWARD = new Set(['drive', 'power']);
-const wayOf = (flow) => (flow ? (OUTWARD.has(flow) ? 'out' : 'in') : null);
+const wayOf = (trace) => {
+  const flow = lineFlow(trace);
+  return flow ? (OUTWARD.has(flow) && !trace.supply ? 'out' : 'in') : null;
+};
 function lineFlow(trace) {
   const own = heroFlow(trace);
   if (own || !trace) return own;
-  if (trace.phase !== undefined) return 'power';
+  if (trace.phase !== undefined || trace.regulator !== undefined) return 'power';
+  if (trace.flow) return trace.flow;
   if (trace.end && trace.end.type === 'crystal') return 'clock';
   if (trace.end && trace.end.type === 'button') return 'press';
   if (trace.end && trace.chip.type === 'cell') return 'drive';
@@ -447,6 +454,11 @@ function drawPower(b, part, [x, y, w, h]) {
       const [along, wide] = i < 2 ? [8, part.type === 'fet' ? 22 : part.type in INPUT_PARTS ? 12 : 14] : [CELL, 4];
       const [pw, ph] = out[0] ? [along, wide] : [wide, along];
       const back = i < 2 ? 0 : CELL * 0.5;
+      if (part.type === 'reg' && i < 2) {
+        // Three pins side by side, all on the same copper.
+        for (const k of [-8, 0, 8]) b.fillRect(px * CELL - out[0] * 1.5 + out[1] * k - (out[0] ? 5 : 2), py * CELL - out[1] * 1.5 + out[0] * k - (out[0] ? 2 : 5), out[0] ? 10 : 4, out[0] ? 4 : 10);
+        continue;
+      }
       b.fillRect(px * CELL - out[0] * back - pw / 2, py * CELL - out[1] * back - ph / 2, pw, ph);
     }
   });
@@ -483,6 +495,15 @@ function drawPower(b, part, [x, y, w, h]) {
     b.beginPath();
     b.arc(cx, cy, Math.min(w, h) * 0.36, 0, Math.PI * 2);
     b.stroke();
+  } else if (part.type === 'reg') {
+    // A voltage regulator: the bare pad under it, which carries its heat away into the
+    // board, shows as a faint square, and a dot marks its first pin.
+    b.fillStyle = `rgba(${INK.pour}, 0.6)`;
+    b.fillRect(x + 7, y + 7, w - 14, h - 14);
+    b.fillStyle = `rgba(${INK.path}, 0.8)`;
+    b.beginPath();
+    b.arc(x + 4.5, y + 4.5, 1.3, 0, Math.PI * 2);
+    b.fill();
   } else {
     // A power transistor: a metal tab across the side the supply comes in by.
     const [ox, oy] = part.sides[0].out;
@@ -1225,15 +1246,18 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
   // Bundles: a trace's bus, keeping only its quiet lines, named by the first of them.
   const bundles = new Map();
   const phases = []; // the power corner's: the lines that start each phase's turn
+  const regulators = []; // the same for each voltage regulator: its supply line
   for (const trace of quiet) {
     // MKb<3's rails (its bottom power lines, often one wide bus) beat one line at a time,
     // in a random order, and its feeds (right side) light line by line, a
     // random two thirds or so of them at once (feed() below).
     // The power corner's lines go one at a time too, in the order the phases switch.
+    // The regulators take turns in the same way, on a slower beat of their own.
     if (lineFlow(trace) === 'power') {
-      if (!phases[trace.phase]) phases[trace.phase] = { flow: 'power', way: 'out', part: trace.chip, lines: [], row: [] };
-      phases[trace.phase].row.push(trace);
-      if (isLogic(trace.chip) || trace.chip.type === 'plug') phases[trace.phase].lines.push(trace);
+      const [turns, i, way] = trace.regulator === undefined ? [phases, trace.phase, 'out'] : [regulators, trace.regulator, 'in'];
+      if (!turns[i]) turns[i] = { flow: 'power', way, part: trace.chip, lines: [], row: [] };
+      turns[i].row.push(trace);
+      if (isLogic(trace.chip) || trace.chip.type === 'plug' || trace.supply) turns[i].lines.push(trace);
       continue;
     }
     const own = heroFlow(trace) ? [trace] : trace.bus && trace.bus.length ? trace.bus : [trace];
@@ -1242,7 +1266,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
     // drive and press are a direction only: those lines take turns with the rest.
     const flow = lineFlow(key);
     const turns = flow === 'drive' || flow === 'press';
-    if (!bundles.has(key)) bundles.set(key, { part: trace.chip, end: trace.end, lines: lines.length ? lines : [trace], flow: turns ? null : flow, way: wayOf(flow) });
+    if (!bundles.has(key)) bundles.set(key, { part: trace.chip, end: trace.end, lines: lines.length ? lines : [trace], flow: turns ? null : flow, way: wayOf(key) });
   }
   // Each part's round: its bundles in a fixed, shuffled order, one every `step` seconds.
   // MKb<3 has three rounds (heroFlow): its right-side feeds, its bottom rails, and the
@@ -1259,13 +1283,19 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
     if (!rounds.has(key)) rounds.set(key, []);
     rounds.get(key).push(bundle);
   }
-  if (phases.some((phase) => phase && phase.lines.length)) rounds.set('power', phases.filter((phase) => phase && phase.lines.length));
+  for (const turns of [phases, regulators]) {
+    const list = turns.filter((one) => one && one.lines.length);
+    if (list.length) rounds.set(turns, list);
+  }
   let clock = 0;
   const parts = [...rounds.values()].map((list) => {
     const { part, flow } = list[0];
     // The controller switches its phases one after the other, evenly spaced, as a real one
     // does to share the load; what each sets going runs on down its row (tick, below).
-    if (flow === 'power') return { part, flow, list, next: 0, step: rand(PHASE_STEP[0], PHASE_STEP[1]), at: 0, last: -Infinity };
+    if (flow === 'power') {
+      const step = list[0].way === 'in' ? rand(REGULATOR_ROUND[0], REGULATOR_ROUND[1]) / list.length : rand(PHASE_STEP[0], PHASE_STEP[1]);
+      return { part, flow, list, next: 0, step, at: 0, last: -Infinity };
+    }
     // The rails beat one every RAIL_STEP, never varied in time, each line once a round
     // but in a fresh random order every round (owner request, October 16, 2026: not a
     // uniform sweep).
@@ -1419,7 +1449,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         pulses.splice(i, 1);
         wires.remove(pulse);
         const { trace, color } = pulse;
-        // Down the row: transistor to coil to capacitor to the power plane.
+        // Down the row: transistor (or regulator) to coil to capacitor to the power plane.
         if (trace.next && index.has(trace.next)) fire({ flow: 'power', way: 'out', lines: [trace.next] });
         if (pulse.clock) landed.push({ clock: trace.end, color });
         else if (pulse.inward) landed.push({ part: trace.chip, color, inward: true });
@@ -1465,7 +1495,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         if (!int(d, -MAX_TRAIN * trainSpacing(AMBIENT_TAIL), Math.ceil(quiet[ti].length) + AMBIENT_TAIL * TAIL_GAP)) continue;
         if (wires.against(quiet[ti], inward === 1)) continue;
         const flow = lineFlow(quiet[ti]);
-        if (flow && (wayOf(flow) === 'in') !== (inward === 1)) continue; // one way only (lineFlow)
+        if (flow && (wayOf(quiet[ti]) === 'in') !== (inward === 1)) continue; // one way only (lineFlow)
         if (flow === 'feed' ? fed >= feedRoom : flow === 'power' ? powered >= powerRoom : pulses.length - fed - powered >= cap) continue;
         if (flow === 'feed') fed += 1;
         if (flow === 'power') powered += 1;
@@ -1503,6 +1533,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
       let traces = [];
       let pours = [];
       let stitches = [];
+      let areas = [];
       let chamfers = [];
       let holes = [];
       let edgeVias = [];
@@ -1558,6 +1589,23 @@ export function startCircuit({ still = false, resume = false } = {}) {
           b.arc(x * CELL, y * CELL, 1.7, 0, Math.PI * 2);
           b.stroke();
         }
+        // The copper areas where the most power runs (makeArea), in the same gold as the
+        // power lines and fainter still, being wider, with their vias packed tight.
+        b.fillStyle = `rgba(${INK.gold}, 0.17)`;
+        for (const area of areas) {
+          b.beginPath();
+          for (const shape of area.shapes) {
+            shape.forEach(([x, y], i) => (i ? b.lineTo(x * CELL, y * CELL) : b.moveTo(x * CELL, y * CELL)));
+            b.closePath();
+          }
+          b.fill();
+        }
+        b.strokeStyle = `rgba(${INK.gold}, 0.5)`;
+        for (const [x, y] of areas.flatMap((area) => area.vias)) {
+          b.beginPath();
+          b.arc(x * CELL, y * CELL, 1.7, 0, Math.PI * 2);
+          b.stroke();
+        }
         // Fiducials: a bare dot of the same gold copper in a ring of bare board.
         for (const [x, y] of fiducials) {
           b.fillStyle = backdrop;
@@ -1601,7 +1649,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           b.lineWidth = wide;
           b.beginPath();
           for (const trace of traces) {
-            if (trace.tone !== tone || trace.width !== wide) continue;
+            if (trace.tone !== tone || trace.width !== wide || trace.inside) continue;
             trace.points.forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
           }
           b.stroke();
@@ -1612,7 +1660,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           const [x, y] = trace.points[trace.points.length - 1];
           b.strokeStyle = trace.tone === 'violet' ? `rgba(${INK.ring}, 0.7)` : trace.tone === 'gold' ? `rgba(${INK.gold}, 0.65)` : `rgba(${INK.path}, 0.8)`;
           b.beginPath();
-          b.arc(x, y, trace.test ? 4 : Math.max(2.4, trace.width * 0.62), 0, Math.PI * 2);
+          b.arc(x, y, trace.test ? 4 : trace.inside ? 2.4 : Math.max(2.4, trace.width * 0.62), 0, Math.PI * 2);
           b.stroke();
           if (!trace.test) continue;
           // A test point: a round pad filled with bare metal, bigger than a via.
@@ -1641,6 +1689,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         chips = plan.chips;
         pours = plan.pours;
         stitches = plan.stitches;
+        areas = plan.areas;
         chamfers = plan.chamfers;
         holes = plan.holes;
         edgeVias = plan.edgeVias;
@@ -1683,14 +1732,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
       function savePulses() {
         if (!context.canvas.isConnected || !traces.length) return;
         writeJson(sessionStore(), SESSION_KEYS.bgPulses, {
-          v: 6, seed, w: boardW, h: boardH, at: Date.now(),
+          v: 7, seed, w: boardW, h: boardH, at: Date.now(),
           ...traffic.snapshot(),
           a: ambient.snapshot(),
         });
       }
       function restorePulses() {
         const data = readJson(sessionStore(), SESSION_KEYS.bgPulses);
-        if (!data || data.v !== 6 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
+        if (!data || data.v !== 7 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
         traffic.restore(data);
         ambient.restore(data.a);
         // Move everything on by the time the page change took (at most two seconds), so

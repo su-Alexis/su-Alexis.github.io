@@ -76,7 +76,7 @@ test('traces never share a point or a crossing, and never run through a part, po
         const [x, y] = cell.split(',').map(Number);
         for (const c of chips) {
           // The rest are rows of pads: headers, the power connector, two-pad parts.
-          if (!['qfp', 'soic', 'bga', 'port'].includes(c.kind) && !['crystal', 'fet', 'coil', 'can', 'cell', 'button', 'bulk', 'series', 'fuse', 'diode', 'shunt'].includes(c.type)) continue;
+          if (!['qfp', 'soic', 'bga', 'port'].includes(c.kind) && !['crystal', 'fet', 'coil', 'can', 'cell', 'button', 'bulk', 'series', 'fuse', 'diode', 'shunt', 'reg'].includes(c.type)) continue;
           assert.ok(!(x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1), `point ${cell} inside a chip`);
         }
         assert.ok(!copper.has(cell), `point ${cell} inside the pour`);
@@ -235,8 +235,9 @@ test('the quiet lines wait for room rather than skip a turn, and skip lines out 
     for (const pulse of ambient.pulses) lit.add(pulse.trace);
     assert.ok(ambient.pulses.filter((p) => !p.feed && !p.power).length <= Math.max(4, Math.max(...quiet.map((q) => q.bus.length))));
   }
-  // (A phase of the power corner runs its whole row when any of it is in view.)
-  const row = (trace) => (trace.phase === undefined ? [] : quiet.filter((t) => t.phase === trace.phase));
+  // (A phase of the power corner runs its whole row when any of it is in view, and so does
+  // a voltage regulator.)
+  const row = (trace) => (['phase', 'regulator'].flatMap((key) => (trace[key] === undefined ? [] : quiet.filter((t) => t[key] === trace[key]))));
   for (const trace of lit) assert.ok([trace, ...trace.bus, ...row(trace)].some((t) => shown.has(t)), 'only bundles in view');
   assert.ok(lit.size > 0);
 });
@@ -640,7 +641,8 @@ test('the first light of a row stays on; the rest blink when their chip gets dat
 // can capacitor into the power plane, while a controller switches the transistors in turn.
 const powerOf = (board) => {
   const of = (type) => board.chips.filter((part) => part.type === type);
-  return { plugs: of('plug'), fets: of('fet'), coils: of('coil'), cans: of('can'), controller: board.chips.find((part) => part.label === 'PWM') };
+  // (The voltage regulators have coils of their own.)
+  return { plugs: of('plug'), fets: of('fet'), coils: of('coil').filter((part) => !part.regulator), cans: of('can'), controller: board.chips.find((part) => part.label === 'PWM') };
 };
 
 test('the power corner is a full one on every computer and tablet: connector, rows in the current\'s order, controller', () => {
@@ -711,7 +713,7 @@ test('power runs one way down the rows, one phase after the other on a steady be
     for (let t = 0; t < 20 * 20; t += 1) {
       ambient.tick(0.05);
       for (const pulse of ambient.pulses) {
-        if (seen.has(pulse) || !pulse.power) continue;
+        if (seen.has(pulse) || !pulse.power || pulse.trace.regulator !== undefined) continue;
         seen.add(pulse);
         lit.add(pulse.trace);
         assert.equal(pulse.inward, false, 'away from the connector and the controller');
@@ -729,6 +731,126 @@ test('power runs one way down the rows, one phase after the other on a steady be
     next.restore(data);
     assert.deepEqual(next.snapshot(), data);
     assert.ok(next.pulses.some((pulse) => pulse.power));
+  }
+});
+
+// ---------- The voltage regulators and the copper areas ----------
+
+// Stage 6 (owner request, December 24, 2026): real boards step the big supply down close to
+// where it is used, with one small cell repeated in a column, and lay solid copper where
+// the most current runs.
+const spreadOut = (trace) => {
+  let [x, y] = trace.points[0];
+  const cells = [[x, y]];
+  for (const [tx, ty] of trace.points.slice(1)) {
+    while (x !== tx || y !== ty) {
+      x += Math.sign(tx - x);
+      y += Math.sign(ty - y);
+      cells.push([x, y]);
+    }
+  }
+  return cells;
+};
+const within = (shape, [x, y]) => {
+  let inside = false;
+  shape.forEach(([ax, ay], i) => {
+    const [bx, by] = shape[(i + 1) % shape.length];
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  });
+  return inside;
+};
+
+test('every computer and tablet has voltage regulators: supply, chip, coil, output, and a line to sense it by', () => {
+  const counts = new Map();
+  for (const board of [...desktops.map((b, i) => ({ ...b, cols: 192, rows: 95, where: `192x95, seed ${i + 1}` })), ...edgeBoards]) {
+    const chips = typed(board, 'reg');
+    assert.ok(chips.length >= 1, `at least one, ${board.where}`);
+    if (board.cols * board.rows >= 15000) assert.ok(chips.length >= 3, `a column of them on a desktop (${chips.length}), ${board.where}`);
+    counts.set(chips.length, true);
+    const outputs = new Set();
+    for (const chip of chips) {
+      assert.ok(chip.x1 <= board.cols && chip.y1 <= board.rows, `in view, ${board.where}`);
+      const own = board.traces.filter((t) => t.chip === chip || t.end === chip);
+      assert.equal(own.length, 3, 'supply in, power out, and the sense line');
+      const supply = own.find((t) => t.supply);
+      const out = own.find((t) => t.chip === chip && t.end);
+      const sense = own.find((t) => t.end === chip);
+      assert.ok(supply.via && supply.signal === 'power', 'its supply comes up from the power plane');
+      assert.ok(out.end.type === 'coil' && out.end.regulator === chip && supply.next === out, 'then through its coil');
+      const last = out.next;
+      assert.ok(last.chip === out.end && last.via, 'and down to a plane of its own');
+      assert.ok(sense.chip.type === 'res' && sense.signal === 'control' && sense.width === 1.2, 'a thin line back, through a resistor');
+      const probe = board.traces.find((t) => t.chip === sense.chip && t !== sense);
+      // The output: a copper area with the end of the sense line and three capacitors on it.
+      const area = board.areas.find((one) => one.lines.includes(last));
+      const covered = new Set(area.cells.map(String));
+      assert.ok(!outputs.has(area), 'each has its own');
+      outputs.add(area);
+      assert.ok(covered.has(`${probe.points[probe.points.length - 1]}`), 'measured at the output');
+      const caps = typed(board, 'cap').filter((cap) => board.traces.some((t) => t.chip === cap && covered.has(`${t.points[t.points.length - 1]}`)));
+      assert.equal(caps.length, 3, `capacitors on the output, ${board.where}`);
+      for (const cap of caps) assert.equal(board.traces.filter((t) => t.chip === cap && t.via && !covered.has(`${t.points[t.points.length - 1]}`)).length, 1, 'their other side to ground');
+      assert.ok(board.areas.some((one) => one !== area && one.lines.includes(supply)), 'the supply runs in copper too');
+    }
+  }
+  assert.ok(counts.size >= 3, 'not the same number every time');
+});
+
+test('copper areas are solid, hold only their own lines, and keep clear of the pour', () => {
+  for (const board of [...desktops, ...edgeBoards, ...narrowBoards, ...boards]) {
+    const pour = new Set(board.pours.map(String));
+    const covered = new Map();
+    for (const area of board.areas) {
+      for (const cell of area.cells) {
+        assert.ok(area.shapes.some((shape) => within(shape, cell)), 'covered by its shape');
+        assert.ok(!covered.has(`${cell}`) || covered.get(`${cell}`) === area, 'no two areas touch');
+        covered.set(`${cell}`, area);
+      }
+      for (const [x, y] of area.cells) for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) assert.ok(!pour.has(`${[x + dx, y + dy]}`), 'a gap between it and the pour');
+      assert.ok(area.vias.length >= 6, `vias packed into it (${area.vias.length})`);
+      const holes = [...area.vias, ...board.traces.filter((t) => t.via).map((t) => t.points[t.points.length - 1])];
+      area.vias.forEach((via, i) => {
+        assert.ok(area.shapes.some((shape) => within(shape, via)), 'inside the copper');
+        holes.forEach((other, k) => assert.ok(k === i || Math.hypot(other[0] - via[0], other[1] - via[1]) >= 0.6, 'none runs into another'));
+      });
+      assert.ok(area.lines.length && area.lines.every((t) => board.traces.includes(t) && t.signal === 'power'), 'it carries power');
+    }
+    for (const trace of board.traces) {
+      const cells = spreadOut(trace).map((cell) => covered.get(`${cell}`));
+      const crossed = new Set(cells.filter(Boolean));
+      if (trace.inside) assert.ok(crossed.size === 1 && cells.every(Boolean) && [...crossed][0].lines.includes(trace), 'a line drawn as an area never leaves it');
+      else for (const area of crossed) assert.ok(trace.signal !== 'data' && (cells[0] === area || cells[cells.length - 1] === area), 'only what ends on it touches it');
+    }
+  }
+});
+
+test('regulators take turns on a steady beat: supply in, through the coil, out', () => {
+  for (const board of desktops.slice(0, 4)) {
+    const quiet = quietOf(board);
+    const ambient = makeAmbient(quiet, { cap: 110 });
+    const total = typed(board, 'reg').length;
+    const seen = new Set();
+    const lit = new Set();
+    const started = [];
+    for (let t = 0; t < 20 * 20; t += 1) {
+      ambient.tick(0.05);
+      for (const pulse of ambient.pulses) {
+        if (seen.has(pulse) || pulse.trace.regulator === undefined) continue;
+        seen.add(pulse);
+        lit.add(pulse.trace);
+        assert.ok(pulse.power && pulse.inward === Boolean(pulse.trace.supply), 'one way only');
+        if (pulse.trace.supply) started.push([t, pulse.trace.regulator]);
+      }
+    }
+    assert.equal(lit.size, total * 3, 'every line of them runs');
+    assert.ok(started.every(([, which], i) => i === 0 || which === (started[i - 1][1] + 1) % total), 'each in turn');
+    const gaps = started.slice(1).map(([t], i) => t - started[i][0]);
+    assert.ok(Math.max(...gaps) - Math.min(...gaps) <= 1, `evenly spaced (${Math.min(...gaps)} to ${Math.max(...gaps)} frames)`);
+    // A stored pulse running the wrong way is not taken back.
+    const supply = quiet.findIndex((trace) => trace.supply);
+    const next = makeAmbient(quiet, { cap: 110 });
+    next.restore([[supply, 5, 200, 2, 0], [supply, 5, 200, 2, 1]]);
+    assert.deepEqual(next.pulses.map((pulse) => pulse.inward), [true]);
   }
 });
 
@@ -932,7 +1054,7 @@ const spotsOn = (trace) => trace.points.slice(1).flatMap(([x, y], i) => {
 
 test('every part has a number of its own, by kind, counted in reading order', () => {
   const LETTER = {
-    res: 'R', shunt: 'R', cap: 'C', can: 'C', bulk: 'C', led: 'D', guard: 'D', diode: 'D', crystal: 'Y', coil: 'L', bead: 'FB', fuse: 'F', fet: 'Q', plug: 'J', cell: 'BT', button: 'SW', magnetics: 'T',
+    res: 'R', shunt: 'R', cap: 'C', can: 'C', bulk: 'C', led: 'D', guard: 'D', diode: 'D', crystal: 'Y', coil: 'L', bead: 'FB', fuse: 'F', fet: 'Q', reg: 'U', plug: 'J', cell: 'BT', button: 'SW', magnetics: 'T',
   };
   for (const { chips } of printed) {
     assert.equal(new Set(chips.map((part) => part.ref)).size, chips.length, 'no two alike');

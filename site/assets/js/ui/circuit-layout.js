@@ -13,8 +13,10 @@
 //      (powerCorner). By MKb<3's PCH go its BIOS chip, its crystal and its coin cell, and
 //      along the left or top edge a row of connectors, each with its protection or
 //      transformer and the chip that runs it (portRow; owner request, December 24, 2026).
-//      Mounting holes take the corners that are left. Then the quad (QFP) and small
-//      outline (SOIC) chips and pin headers, spread out, and a reset button by an edge.
+//      Mounting holes take the corners that are left. Near the power corner goes a column
+//      of voltage regulators (regulators; the same request), on solid areas of copper
+//      (makeArea). Then the quad (QFP) and small outline (SOIC) chips and pin headers,
+//      spread out, and a reset button by an edge.
 //   2. Nets: each part is wired to its nearest neighbours. The facing sides of two parts
 //      are joined pin to pin by a bundle of traces, routed by a small A* maze router that
 //      only turns 45 degrees at a time and prefers to run alongside traces already laid,
@@ -100,6 +102,14 @@ const SHUNT_VALUES = ['R002', 'R003', 'R005']; // and on the strip that measures
 //   shunt  one metal strip across all the lines, to measure the current by
 export const INPUT_PARTS = Object.freeze({ fuse: 3, diode: 3, shunt: 2 });
 const INPUTS = Object.freeze([['fuse', 'diode'], ['fuse', 'shunt'], ['fuse'], ['shunt']]);
+// The voltage regulators (regulators): what is printed on their coils, and the supply each
+// one makes, highest first, as a board brings them up.
+const REGULATOR_COILS = ['1R5', '2R2', '3R3', '4R7'];
+const RAILS = ['5V', '3V3', '2V5', '1V8', '1V2', '1V05'];
+const REGULATOR_PITCH = 9; // cells from one to the next in their column
+const REGULATOR_LONG = 21; // cells from its chip to the last via of its capacitors
+const TWO_COLUMNS = 25000; // cells in view from which a board has a second lot of them
+const VIA_PITCH = 0.7; // cells between the vias packed into a copper area
 const SERIES_SHARE = 0.6; // of the buses between chips with room for one: a row of series resistors
 const BEADS = [2, 5]; // chips on a board with a ferrite bead on their supply
 // The board's own name plate, once a board. All invented. 4226 is a date code, week 42 of
@@ -257,6 +267,7 @@ function makeBga(x0, y0, n) {
 //   fet    a power transistor, which its phase's controller line switches
 //   coil   a power inductor, a big square body with a large pad either side
 //   can    a can capacitor, round
+//   reg    a voltage regulator: a small power chip with a coil of its own (regulators)
 //   fuse, diode, shunt   what the current goes through first (INPUT_PARTS)
 // and one more, by the PCH: `cell`, the coin cell that keeps its clock (coinCell).
 function makePower(type, corners, sides) {
@@ -266,6 +277,42 @@ function makePower(type, corners, sides) {
 // The box between two opposite corners, given in any order.
 function boxOf([[ax, ay], [bx, by]]) {
   return { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
+}
+
+// A copper area (owner request, December 24, 2026): where the most current runs, a real
+// board joins the pads with one solid shape instead of a line, its corners cut, and ties it
+// to the power plane inside the board with vias packed tight. `at` turns the caller's own
+// u and v into cells. Its shapes overlap and all wind the same way, so they fill as one.
+//   shapes   polygons, in cells
+//   cells    every grid point they cover, which nothing else may use
+//   vias     the packed ones, in cells (not on the grid: closer together than that)
+//   lines    the traces that run inside it: the area is their copper, so they are not
+//            drawn, only the data on them
+function makeArea(at) {
+  const area = { shapes: [], cells: [], vias: [], lines: [] };
+  return {
+    area,
+    // Covers the grid points from (u0, v0) to (u1, v1), and most of half a cell round them.
+    cover(u0, v0, u1, v1) {
+      const [a, b, c, d] = [u0 - 0.45, v0 - 0.45, u1 + 0.45, v1 + 0.45];
+      const cut = 0.7;
+      area.shapes.push([[a + cut, b], [c - cut, b], [c, b + cut], [c, d - cut], [c - cut, d], [a + cut, d], [a, d - cut], [a, b + cut]].map(([u, v]) => at(u, v)));
+      for (let u = u0; u <= u1; u += 1) for (let v = v0; v <= v1; v += 1) area.cells.push(at(u, v));
+    },
+    // Packs vias into a box of it, clear of the lines and vias already there (`taken`).
+    pack(u0, v0, u1, v1, taken) {
+      const steps = (from, to) => {
+        const n = Math.max(1, Math.round((to - from) / VIA_PITCH));
+        return Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n);
+      };
+      for (const u of steps(u0, u1)) {
+        for (const v of steps(v0, v1)) {
+          const [x, y] = at(u, v);
+          if (taken.every(([tx, ty]) => Math.hypot(tx - x, ty - y) >= 0.62)) area.vias.push([x, y]);
+        }
+      }
+    },
+  };
 }
 
 // The connectors along the board's edge (portRow), in the order real boards wire them:
@@ -848,6 +895,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   const traces = [];
   const pours = [];
   const holes = [];
+  const areas = []; // of solid copper (makeArea)
+  const voltages = []; // printed by the regulators: { text, places }
+  let regulatorNumber = 0;
   const wired = new Set(); // pins with a trace
   const bigNames = shuffle([...BIG_NAMES]);
   const smallNames = shuffle([...SMALL_NAMES]);
@@ -890,7 +940,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     else if (name) part.label = name;
     else if (part.kind === 'qfp') part.label = quadName(part.x1 - part.x0);
     else if (part.kind === 'soic') part.label = part.x1 - part.x0 <= 3 && part.y1 - part.y0 <= 3 ? `Q${(chipNumber += 1)}` : `U${(chipNumber += 1)}`;
-    else if (part.kind === 'power') part.label = part.type === 'plug' ? 'PWR' : `${{ fet: 'Q', coil: 'L', can: 'C' }[part.type]}${(chipNumber += 1)}`;
+    else if (part.kind === 'power') part.label = part.type === 'plug' ? 'PWR' : `${{ fet: 'Q', coil: 'L', can: 'C', reg: 'U' }[part.type]}${(chipNumber += 1)}`;
     else if (part.kind === 'header') part.label = `J${(headerNumber += 1)}`;
     // Numbered in the order they went in, for now: numberParts puts that right at the end.
     part.numbered = !name && /^(U|Q|L|C|J)\d+$/.test(part.label);
@@ -1014,6 +1064,13 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     }
     pairs.sort((p, q) => p.d - q.d);
     for (const { a, b } of pairs) connect(a, b);
+  }
+
+  // Puts a copper area on the board: nothing else may use the grid points it covers.
+  function addArea(area) {
+    for (const [x, y] of area.cells) if (grid.get(x, y) !== PART) grid.set(x, y, WIRE);
+    for (const trace of area.lines) trace.inside = true;
+    areas.push(area);
   }
 
   // A short escape stub from a pin to a via, or now and then to a test point: a bare pad
@@ -1354,10 +1411,17 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
         const second = join(row.coil, row.can);
         const third = stub(row.can, row.can.sides[1].pins[0], flow);
         row.first.next = second;
-        if (third) {
-          second.next = third;
-          third.phase = i;
-        }
+        if (!third) return;
+        second.next = third;
+        third.phase = i;
+        // From the coil on, each row is one solid piece of copper, with vias packed round the
+        // end of it: this is where the board's highest current goes down to the plane.
+        const { area, cover, pack } = makeArea(at);
+        const v = rowOf(i);
+        cover(coil + size + 1, v - 1, plane + 1, v + 1);
+        area.lines.push(second, third);
+        pack(can + 5.7, v - 1, plane + 1, v + 1, cellsOf(third.points));
+        addArea(area);
       });
       for (const side of plug.sides) if (side.out === back) for (const pin of side.pins) stub(plug, pin, back);
       // The supply in, and the controller's lines, the middle rows first so they nest.
@@ -1394,8 +1458,138 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
         });
         traces.push(...gates.filter(Boolean));
       }
-      return;
+      return at(plane / 2, middle);
     }
+    return null;
+  }
+
+  // The voltage regulators (owner request, December 24, 2026): the big supply is no use to
+  // most chips as it is, so every real board steps it down close to where it is used, with
+  // the same small cell over and over in a column:
+  //
+  //   trunk            the incoming supply, one wide copper area running past all of them,
+  //                    fed from the power plane by the vias packed in at its head
+  //   chip             switches the supply on and off, a capacitor on its input
+  //   coil             smooths that into a steady, lower voltage
+  //   output           a copper area with three capacitors on it, and vias down to a plane
+  //                    of its own, which the chips it feeds take their supply from
+  //   sense line       a thin line back to the chip through a resistor, so it can hold the
+  //                    voltage steady
+  //
+  // As in powerCorner, u is the way the current runs and v is across it, here down the
+  // column. Each cell's supply has a lane of its own in the trunk, the first cell's nearest,
+  // so they turn off one by one and never cross. One on its own has its trunk straight in
+  // front of it. `near`: a point they should stand close to. True if any fit.
+  function regulators(most, near) {
+    for (let count = most; count >= 1; count -= 1) {
+      const alone = count === 1;
+      const wide = alone ? 4 : count; // the trunk, in cells along u
+      const chipAt = wide + (alone ? 1 : 2);
+      const last = (count - 1) * REGULATOR_PITCH;
+      const [v0, v1] = [alone ? -3 : -6, last + 5];
+      const long = chipAt + REGULATOR_LONG;
+      // The free place closest to where they should be.
+      let best = null;
+      for (let tries = 0; tries < (alone ? 600 : 160); tries += 1) {
+        const flow = DIRS[randInt(0, 3) * 2];
+        const lane = turn90(flow, sign());
+        const [w, h] = flow[0] ? [long, v1 - v0] : [v1 - v0, long];
+        const [x0, y0] = [randInt(3, seenCols - w - 3), randInt(3, seenRows - h - 3)];
+        if (x0 < 3 || y0 < 3) continue;
+        const d = Math.hypot(x0 + w / 2 - near[0], y0 + h / 2 - near[1]);
+        if ((best && d >= best.d) || !spotIsFree(grid, x0, y0, x0 + w, y0 + h, 1)) continue;
+        const turn = add(flow, lane);
+        // Where u = 0 and v = 0 fall: the box starts from whichever corner they run from.
+        const origin = [turn[0] > 0 ? x0 : x0 + w, turn[1] > 0 ? y0 : y0 + h];
+        best = { d, flow, lane, origin: add(origin, scale(lane, -v0)) };
+      }
+      if (!best) continue;
+      const { flow, lane, origin } = best;
+      const back = scale(flow, -1);
+      const at = (u, v) => add(origin, add(scale(flow, u), scale(lane, v)));
+      const run = (points, from, to, bus = null) => {
+        const cells = cellsOf(points);
+        claimTrace(grid, cells);
+        const trace = addTrace(cells, from, to, !to, bus);
+        if (bus) bus.push(trace);
+        return trace;
+      };
+      const small = (u, v, out, type) => {
+        const part = makePassive(at(u, v), out, type);
+        parts.push(part);
+        claimPart(grid, part);
+        return part;
+      };
+      // A capacitor from a via in a copper area to one to ground.
+      const across = (u, v, out, nearBus, farBus) => {
+        const cap = small(u, v, out, 'cap');
+        const ends = cap.sides.map((side, i) => run([side.pins[0], add(side.pins[0], side.out)], cap, null, i ? farBus : nearBus));
+        return ends[0].points[1];
+      };
+      const coilValue = REGULATOR_COILS[randInt(0, REGULATOR_COILS.length - 1)];
+      const rails = shuffle([...RAILS]).slice(0, count).sort((a, b) => RAILS.indexOf(a) - RAILS.indexOf(b));
+      const trunk = makeArea(at);
+      const taken = []; // what the trunk's packed vias keep clear of
+      if (alone) trunk.cover(0, -1, chipAt - 1, 1);
+      else trunk.cover(0, v0, wide - 1, last + 4);
+      for (let i = 0; i < count; i += 1) {
+        const v = i * REGULATOR_PITCH;
+        const chip = makePower('reg', [at(chipAt, v - 2), at(chipAt + 4, v + 2)], [
+          { out: back, pins: [at(chipAt - 1, v)] },
+          { out: flow, pins: [at(chipAt + 5, v)] },
+          { out: lane, pins: [at(chipAt + 3, v + 3)] },
+        ]);
+        const coil = makePower('coil', [at(chipAt + 8, v - 2), at(chipAt + 12, v + 2)], [
+          { out: back, pins: [at(chipAt + 7, v)] },
+          { out: flow, pins: [at(chipAt + 13, v)] },
+        ]);
+        coil.value = coilValue;
+        coil.regulator = chip;
+        addPart(chip);
+        addPart(coil);
+        // The supply, drawn from the chip out to the plane but always running in.
+        const from = at(chipAt - 1, v);
+        const own = wide - 1 - i; // its lane
+        const supply = run(alone ? [from, at(1, 0)] : [from, at(own + 1, v), at(own, v - 1), at(own, -4)], chip, null);
+        const switched = run([at(chipAt + 5, v), at(chipAt + 7, v)], chip, coil);
+        const out = run([at(chipAt + 13, v), at(chipAt + 15, v)], coil, null);
+        supply.supply = true;
+        supply.next = switched;
+        switched.next = out;
+        for (const trace of [supply, switched, out]) trace.regulator = regulatorNumber;
+        regulatorNumber += 1;
+        trunk.area.lines.push(supply);
+        taken.push(...cellsOf(supply.points));
+        if (!alone) trunk.cover(wide - 1, v - 1, chipAt - 1, v + 1);
+        taken.push(alone ? across(3, 2, lane) : across(wide, v + 4, flow));
+        // The output, and what stands on it.
+        const output = makeArea(at);
+        output.cover(chipAt + 13, v - 2, chipAt + 17, v + 2);
+        output.area.lines.push(out);
+        const busy = cellsOf(out.points);
+        const [nearBus, farBus] = [[], []];
+        for (const dv of [-2, 0, 2]) busy.push(across(chipAt + 18, v + dv, flow, nearBus, farBus));
+        traces.push(...nearBus, ...farBus);
+        // The sense line: from the output, through its resistor, to the chip.
+        const resistor = small(chipAt + 6, v + 5, flow, 'res');
+        const sense = [
+          run([at(chipAt + 8, v + 5), at(chipAt + 13, v + 5), at(chipAt + 16, v + 2)], resistor, null),
+          run([at(chipAt + 6, v + 5), at(chipAt + 4, v + 5), at(chipAt + 3, v + 4), at(chipAt + 3, v + 3)], resistor, chip),
+        ];
+        sense[0].flow = 'press';
+        sense[1].flow = 'drive';
+        busy.push(at(chipAt + 16, v + 2));
+        output.pack(chipAt + 14, v - 2, chipAt + 16, v + 2, busy);
+        addArea(output.area);
+        const beside = [-3, 3].map((dv) => [...scale(at(chipAt + 15, v + dv), CELL), !flow[0]]);
+        voltages.push({ text: rails[i], places: beside });
+      }
+      if (alone) trunk.pack(0, -1, 2, 1, taken);
+      else trunk.pack(0, v0, wide - 1, -4, taken);
+      addArea(trunk.area);
+      return true;
+    }
+    return false;
   }
 
   // Wires these pins of a to those of b, pair by pair in the order given, as one bundle.
@@ -1897,30 +2091,42 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
     }
   }
   if (!phone && !(cpu && cpu.hero)) plate = namePlate();
-  // A phone rarely has room for both; its power corner comes first.
+  // A repeated block: identical small chips in a grid (the rows of identical modules on
+  // a real board), somewhere still free.
+  const repeatedBlock = () => {
+    for (let tries = 0; tries < 30; tries += 1) {
+      const n = randInt(5, 7);
+      const pitch = n + randInt(7, 9);
+      const across = randInt(3, 5);
+      const down = randInt(2, 3);
+      const w = (across - 1) * pitch + n;
+      const h = (down - 1) * pitch + n;
+      if (w + 8 > cols || h + 8 > rows) continue;
+      const x0 = randInt(4, cols - w - 4);
+      const y0 = randInt(4, rows - h - 4);
+      if (!spotIsFree(grid, x0, y0, x0 + w, y0 + h, 3)) continue;
+      const name = takeName(blockNames, n); // identical chips carry the same marking
+      for (let i = 0; i < across; i += 1) for (let j = 0; j < down; j += 1) addPart(makeChip(x0 + i * pitch, y0 + j * pitch, n, n, true), name);
+      return;
+    }
+  };
+  // A phone rarely has room for both of these; its power corner comes first.
+  let power = null; // the middle of it
   if (extras) {
-    powerCorner();
+    power = powerCorner();
     portRow(phone ? 1 : 3);
   }
   if (!phone) cornerHoles();
   if (!phone) alignmentMarks();
-  // A repeated block: identical small chips in a grid (the rows of identical modules on
-  // a real board), somewhere still free.
-  for (let tries = 0; tries < 30; tries += 1) {
-    const n = randInt(5, 7);
-    const pitch = n + randInt(7, 9);
-    const across = randInt(3, 5);
-    const down = randInt(2, 3);
-    const w = (across - 1) * pitch + n;
-    const h = (down - 1) * pitch + n;
-    if (w + 8 > cols || h + 8 > rows) continue;
-    const x0 = randInt(4, cols - w - 4);
-    const y0 = randInt(4, rows - h - 4);
-    if (!spotIsFree(grid, x0, y0, x0 + w, y0 + h, 3)) continue;
-    const name = takeName(blockNames, n); // identical chips carry the same marking
-    for (let i = 0; i < across; i += 1) for (let j = 0; j < down; j += 1) addPart(makeChip(x0 + i * pitch, y0 + j * pitch, n, n, true), name);
-    break;
-  }
+  // The regulators go by the power corner, and on a big screen some more elsewhere. A
+  // laptop's or tablet's board has room for two, once its repeated block is in; a phone's
+  // has none to spare.
+  const room = seenCols * seenRows;
+  const roomy = room >= 15000;
+  if (!roomy) repeatedBlock();
+  if (!phone) regulators(roomy ? randInt(3, 4) : 2, power || [0, 0]);
+  if (!phone && room >= TWO_COLUMNS) regulators(randInt(1, 3), [randInt(0, seenCols), randInt(0, seenRows)]);
+  if (roomy) repeatedBlock();
   // Connectors on the edges: long pin headers lying along them.
   const connectors = randInt(1, 3);
   for (let k = 0, made = 0; k < 40 && made < connectors; k += 1) {
@@ -2181,8 +2387,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
   heroColours(kept.find((part) => part.hero), traces);
   for (const trace of traces) trace.width = widthOf(trace);
   numberParts(kept);
-  const print = printBoard(grid, { chips: kept, traces, holes, vias: [...stitches, ...edgeVias], reserved, plate });
-  return { chips: kept, traces, pours, chamfers, stitches, edgeVias, holes, fiducials, print };
+  const print = printBoard(grid, { chips: kept, traces, holes, vias: [...stitches, ...edgeVias], reserved, plate, voltages });
+  return { chips: kept, traces, pours, chamfers, stitches, edgeVias, areas, holes, fiducials, print };
 }
 
 // How wide a trace's copper is, px. Only power runs wide: gold control lines are signals,
@@ -2190,7 +2396,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras }) {
 function widthOf(trace) {
   if (trace.signal !== 'power' || trace.heroSide) return SIGNAL;
   const { chip, end } = trace;
-  if (chip.type === 'plug' || chip.type in INPUT_PARTS || (chip.type === 'can' && !end)) return COPPER.supply;
+  if (chip.type === 'plug' || chip.type in INPUT_PARTS || (['can', 'reg'].includes(chip.type) && !end)) return COPPER.supply;
   if (chip.type === 'cell') return COPPER.battery;
   return chip.kind === 'power' ? COPPER.phase : COPPER.decoupling;
 }
@@ -2202,7 +2408,7 @@ function widthOf(trace) {
 // named by number (U12) take theirs from here too.
 const LETTERS = Object.freeze({
   res: 'R', series: 'R', shunt: 'R', cap: 'C', can: 'C', bulk: 'C', coil: 'L', bead: 'FB', fuse: 'F', led: 'D', diode: 'D', guard: 'D',
-  crystal: 'Y', button: 'SW', plug: 'J', fet: 'Q', cell: 'BT', magnetics: 'T',
+  crystal: 'Y', button: 'SW', plug: 'J', fet: 'Q', reg: 'U', cell: 'BT', magnetics: 'T',
 });
 const BAND = 12; // cells
 function numberParts(parts) {
@@ -2236,7 +2442,7 @@ function numberParts(parts) {
 // other text, or it is left out, as on a crowded real board. Places right on the copper or
 // right off it come before those across its edge. MKb<3 has no print: its look
 // is settled. tests/bg-circuit.test.mjs checks all of it.
-function printBoard(grid, { chips, traces, holes, vias, reserved, plate }) {
+function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltages }) {
   const texts = [];
   const lines = [];
   const arrows = [];
@@ -2295,7 +2501,7 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate }) {
   };
   const edges = (part) => [part.x0, part.y0, part.x1, part.y1].map((v) => v * CELL);
   const isLevel = (part) => part.kind === 'soic' && part.sides[0].out[1] !== 0; // pins above and below
-  const drawn = chips.filter((part) => part.kind === 'qfp' || part.kind === 'soic' || part.type === 'coil');
+  const drawn = chips.filter((part) => part.kind === 'qfp' || part.kind === 'soic' || part.type === 'coil' || part.type === 'reg');
   for (const part of chips.filter((other) => other.kind === 'header')) {
     const [x, y, w, h] = outline(part);
     boxes.push({ x: x + w / 2, y: y + h / 2, w: w + 4, h: h + 4 });
@@ -2327,6 +2533,9 @@ function printBoard(grid, { chips, traces, holes, vias, reserved, plate }) {
       mark(lines, Array.from({ length: 13 }, (_, i) => way + ((i - 6) / 6) * 1.35).map((a) => [(x0 + x1) / 2 + Math.cos(a) * radius, (y0 + y1) / 2 + Math.sin(a) * radius]));
     }
   }
+
+  // The voltage each regulator makes, by its output.
+  for (const { text, places } of voltages) write(text, places);
 
   // The number beside each chip that goes by a name, and each coil (its value is on it).
   for (const part of drawn) {
