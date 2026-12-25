@@ -892,6 +892,30 @@ test('when power lands from solid copper, the pulse is handed on so the rest can
   assert.equal(drained.size, quiet.filter((trace) => trace.inside).length, 'every line in copper');
 });
 
+test('how much power each turn draws is random, 42% on average, and the same all down its row', () => {
+  const loads = [];
+  for (const board of desktops.slice(0, 4)) {
+    const quiet = quietOf(board);
+    const ambient = makeAmbient(quiet, { cap: 110 });
+    const seen = new Set();
+    const last = new Map(); // a row -> what its latest supply drew
+    for (let t = 0; t < 20 * 240; t += 1) {
+      ambient.tick(0.05);
+      for (const pulse of ambient.pulses) {
+        if (seen.has(pulse) || pulse.trace.regulator === undefined) continue;
+        seen.add(pulse);
+        if (pulse.trace.supply) {
+          loads.push(pulse.load);
+          last.set(pulse.trace.regulator, pulse.load);
+        } else assert.equal(pulse.load, last.get(pulse.trace.regulator), 'what goes in comes out');
+      }
+    }
+  }
+  const average = loads.reduce((n, load) => n + load, 0) / loads.length;
+  assert.ok(average > 0.405 && average < 0.435, `about 42% on average (${(average * 100).toFixed(1)}%)`);
+  assert.ok(Math.min(...loads) < 0.25 && Math.max(...loads) > 0.59 && Math.max(...loads) < 1, 'some turns light, some heavy');
+});
+
 test('regulators take turns on a steady beat: supply in, through the coil, out', () => {
   for (const board of desktops.slice(0, 4)) {
     const quiet = quietOf(board);

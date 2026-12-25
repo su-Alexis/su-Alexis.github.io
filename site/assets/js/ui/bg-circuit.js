@@ -49,6 +49,11 @@ const RAIL_RESERVE = 24; // of the quiet lines' cap, kept for those beats so the
 // moment while their beats finish, so the real share runs about 3 points over the target:
 // this range averages 42% (measured over a minute on ten boards).
 const FEED_SHARE = [0.21, 0.55];
+// How much of the most it could a chip or a phase draws at each of its turns, at random:
+// 42% on average, the owner's rule for anything random here (December 25, 2026; the answer
+// to life, the universe and everything). It sets how bright its current is (drawCurrent).
+const LOAD = [0.2, 0.64];
+const LOAD_AVERAGE = (LOAD[0] + LOAD[1]) / 2;
 const TURNS_PER_TICK = 4; // most of those a part starts in one frame
 const NEGLECT = 8; // seconds a link in view may go without data before it starts a chain
 const MAX_HOPS = 10; // a chain of transfers ends after this many
@@ -326,9 +331,9 @@ function pointAt(trace, distance) {
 const FLOW_STEP = 2; // px between the points the copper is worked out at
 const FLOW_BAND = 3; // px of the way covered by each band drawn
 // `front`: px over which the front of it brightens; `tail`: px it takes to fade out behind
-// that; `strength`: at its brightest (it covers far more than a dot does).
-const FLOW_WAVE = Object.freeze({ front: 18, tail: 100, strength: 0.4 });
-const FLOW_SWELL = Object.freeze({ front: 50, tail: 130, strength: 0.12 });
+// that; `strength`: at its brightest, for the most a chip could draw (LOAD).
+const FLOW_WAVE = Object.freeze({ front: 18, tail: 100, strength: 0.9 });
+const FLOW_SWELL = Object.freeze({ front: 50, tail: 130, strength: 0.28 });
 const FLOW_STEADY = [0.22, 0.1]; // the steady glow, before the vias and at the far end of them
 const FLOW_EDGE = 3; // cells off the way through over which it fades out
 const FLOW_SHADES = 6; // strengths that fade is drawn in
@@ -424,17 +429,17 @@ export function currentThrough(area, trace, parts) {
   return { reach, bands: Array.from(bands, (band) => band || []), steady: !trace.supply };
 }
 
-// The current moving through one area, its front `d` px along. (`paths`: its bands, ready
-// to fill.)
+// The current moving through one area, its front `d` px along, as bright as the `load` it
+// serves (LOAD). (`paths`: its bands, ready to fill.)
 const moveOf = ({ steady }) => (steady ? FLOW_SWELL : FLOW_WAVE);
-function drawCurrent(ctx, current, d, color) {
+function drawCurrent(ctx, current, d, color, load) {
   const { front, tail, strength } = moveOf(current);
   const whole = ctx.globalAlpha;
   ctx.fillStyle = `rgb(${color})`;
   current.paths.forEach((band, k) => {
     const behind = d - (k + 0.5) * FLOW_BAND;
     if (behind <= 0 || behind >= front + tail) return;
-    const level = strength * (behind < front ? behind / front : (1 - (behind - front) / tail) ** 1.6);
+    const level = load * strength * (behind < front ? behind / front : (1 - (behind - front) / tail) ** 1.6);
     band.forEach((path, shade) => {
       if (!path) return;
       ctx.globalAlpha = whole * level * ((shade + 1) / FLOW_SHADES);
@@ -1618,10 +1623,12 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
     const room = Math.floor(roomFor(bundle) / bundle.lines.length);
     const beats = bundle.flow === 'rail' ? RAIL_BEATS : bundle.flow === 'feed' ? MAX_TRAIN : bundle.flow === 'power' ? 1 : signalBeats(bundle);
     const packets = Math.max(1, Math.min(beats, room));
+    // Power passed on down its row is as much as came in.
+    const load = bundle.flow === 'power' ? bundle.load || rand(LOAD[0], LOAD[1]) : 0;
     for (const trace of bundle.lines) {
       const color = toneColour(trace);
       for (let k = 0; k < packets; k += 1) {
-        const pulse = { trace, d: -k * trainSpacing(AMBIENT_TAIL), speed, color, inward, tail: AMBIENT_TAIL, rail: bundle.flow === 'rail', feed: bundle.flow === 'feed', clock: bundle.flow === 'clock', power: bundle.flow === 'power' };
+        const pulse = { trace, d: -k * trainSpacing(AMBIENT_TAIL), speed, color, inward, tail: AMBIENT_TAIL, rail: bundle.flow === 'rail', feed: bundle.flow === 'feed', clock: bundle.flow === 'clock', power: bundle.flow === 'power', load };
         pulses.push(pulse);
         wires.add(pulse);
       }
@@ -1646,7 +1653,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         const { trace, color } = pulse;
         const first = landed.length;
         // Down the row: transistor (or regulator) to coil to capacitor to the power plane.
-        if (trace.next && index.has(trace.next)) fire({ flow: 'power', way: 'out', lines: [trace.next] });
+        if (trace.next && index.has(trace.next)) fire({ flow: 'power', way: 'out', lines: [trace.next], load: pulse.load });
         if (pulse.clock) landed.push({ clock: trace.end, color });
         else if (pulse.inward) landed.push({ part: trace.chip, color, inward: true });
         else if (trace.end) landed.push({ part: trace.end, color, inward: false });
@@ -1697,7 +1704,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         if (flow === 'feed' ? fed >= feedRoom : flow === 'power' ? powered >= powerRoom : pulses.length - fed - powered >= cap) continue;
         if (flow === 'feed') fed += 1;
         if (flow === 'power') powered += 1;
-        const pulse = { trace: quiet[ti], d, speed, color: COLORS[colour], inward: inward === 1, tail: AMBIENT_TAIL, rail: flow === 'rail', feed: flow === 'feed', clock: flow === 'clock', power: flow === 'power' };
+        const pulse = { trace: quiet[ti], d, speed, color: COLORS[colour], inward: inward === 1, tail: AMBIENT_TAIL, rail: flow === 'rail', feed: flow === 'feed', clock: flow === 'clock', power: flow === 'power', load: flow === 'power' ? LOAD_AVERAGE : 0 };
         pulses.push(pulse);
         wires.add(pulse);
       }
@@ -2050,9 +2057,9 @@ export function startCircuit({ still = false, resume = false } = {}) {
           for (const landed of ambient.tick(dt)) {
             if (landed.rest && landed.rest.trace.current) {
               // The pulse is done, but the current behind it still has to drain away.
-              const { trace: { current }, d, speed } = landed.rest;
+              const { trace: { current }, d, speed, load } = landed.rest;
               const { front, tail } = moveOf(current);
-              flashes.push({ current, d, speed, color: landed.color, life: (current.reach + front + tail - d) / speed });
+              flashes.push({ current, d, speed, load, color: landed.color, life: (current.reach + front + tail - d) / speed });
               if (!landed.part) continue; // down all the vias at once: no ring round one of them
             }
             if (landed.clock) flashes.push({ part: landed.clock, life: 0.25, color: landed.color });
@@ -2081,8 +2088,8 @@ export function startCircuit({ still = false, resume = false } = {}) {
           // Data on the nets at full strength; the quiet lines' housekeeping a little
           // fainter, so it fills the board in without competing with it.
           // Power in solid copper goes under both, filling it (drawCurrent).
-          for (const { current, d, color } of flashes) if (current) drawCurrent(ctx, current, d, color);
-          for (const { trace, d, color } of ambient.pulses) if (trace.current && inView(trace)) drawCurrent(ctx, trace.current, d, color);
+          for (const { current, d, color, load } of flashes) if (current) drawCurrent(ctx, current, d, color, load);
+          for (const { trace, d, color, load } of ambient.pulses) if (trace.current && inView(trace)) drawCurrent(ctx, trace.current, d, color, load);
           for (const [pulses, strength] of [[traffic.pulses, 0.85], [ambient.pulses, 0.6]]) {
             for (const pulse of pulses) {
               if (pulse.trace.current) continue;
