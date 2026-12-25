@@ -179,6 +179,7 @@ function makeGrid(cols, rows) {
     width,
     margin,
     point,
+    crossing,
     at,
     onBoard: (x, y) => x >= 0 && y >= 0 && x <= cols && y <= rows,
     get: (x, y) => (inGrid(x, y) ? point[at(x, y)] : PART),
@@ -489,28 +490,39 @@ function makeRouter(grid) {
   let mappedAt = -1;
   let failedAt = -1; // the board as it was at the last failed search,
   let wasted = 0; // and the steps failed searches have taken on it
+  // Straight on the grid's own arrays, without its helpers: a busy board is mapped dozens of
+  // times over, and this was half of all the time a layout took. A slanted step also needs
+  // its cell uncrossed (grid.crossed), given here as how far that cell is from p.
+  const across = grid.width;
+  const straight = [1, -1, across, -across];
+  const slanted = [across + 1, -across - 1, 1 - across, across - 1];
+  const through = [0, -across - 1, -across, -1];
+  const { point, crossing } = grid;
+  const inBounds = new Uint8Array(point.length);
+  for (let y = 0; y <= grid.rows; y += 1) for (let x = 0; x <= grid.cols; x += 1) inBounds[grid.at(x, y)] = 1;
   function mapRegions() {
     region.fill(0);
     let regions = 0;
-    for (let y0 = 0; y0 <= grid.rows; y0 += 1) {
-      for (let x0 = 0; x0 <= grid.cols; x0 += 1) {
-        const start = grid.at(x0, y0);
-        if (region[start] || grid.point[start] !== FREE) continue;
-        regions += 1;
-        region[start] = regions;
-        open[0] = start;
-        let left = 1;
-        while (left) {
-          left -= 1;
-          const p = open[left];
-          const x = (p % grid.width) - grid.margin;
-          const y = Math.floor(p / grid.width) - grid.margin;
-          for (const [dx, dy] of DIRS) {
-            const next = p + dy * grid.width + dx;
-            if (grid.point[next] !== FREE || region[next] || !grid.onBoard(x + dx, y + dy)) continue;
-            if (dx && dy && grid.crossed(x, y, x + dx, y + dy)) continue;
+    for (let start = 0; start < point.length; start += 1) {
+      if (!inBounds[start] || region[start] || point[start] !== FREE) continue;
+      regions += 1;
+      region[start] = regions;
+      open[0] = start;
+      let left = 1;
+      while (left) {
+        left -= 1;
+        const p = open[left];
+        for (let k = 0; k < 4; k += 1) {
+          const next = p + straight[k];
+          if (point[next] === FREE && !region[next] && inBounds[next]) {
             region[next] = regions;
             open[left] = next;
+            left += 1;
+          }
+          const slant = p + slanted[k];
+          if (point[slant] === FREE && !region[slant] && inBounds[slant] && crossing[p + through[k]] !== 1) {
+            region[slant] = regions;
+            open[left] = slant;
             left += 1;
           }
         }
