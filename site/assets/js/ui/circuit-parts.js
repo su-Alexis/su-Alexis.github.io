@@ -134,7 +134,7 @@ export function makeChip(x0, y0, w, h, quad) {
 
 // Parts with a solid body that traces must go round (the rest are rows of pads).
 const BODIED = new Set(['qfp', 'soic', 'bga', 'slot', 'ribbon', 'antenna', 'coax']);
-export const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk', 'digits', 'dip'].includes(part.type) || (part.kind === 'power' && !HOUSED.has(part.type));
+export const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk', 'digits', 'dip', 'buzzer', 'jumper'].includes(part.type) || (part.kind === 'power' && !HOUSED.has(part.type));
 // The small parts that stand on a supply line, not on a signal.
 export const ON_SUPPLY = new Set(['cap', 'bulk', 'bead']);
 
@@ -284,11 +284,13 @@ export function makeHeader(x0, y0, count, vertical, { rows = 1, key = -1 } = {})
 //   led      a status light, behind its resistor
 //   bead     a ferrite bead, which keeps noise off a chip's supply
 //   bulk     a block capacitor, chunky, with a solid body (makeBulk)
-//   crystal  a chip's clock source (makeCrystal), with a solid body
+//   crystal  a chip's clock source (makeCrystal, makeTube), with a solid body
 //   button   the reset button (resetButton), with a solid body too
 //   fan      a fan's plug, four pins in a housing (fanHeaders)
 //   digits   two seven-segment digits, for the board's boot codes (codeDisplay)
 //   dip      a control board's row of tiny switches, its address (relayBank)
+//   buzzer   a round one, with the hole the sound comes out of (buzzer)
+//   jumper   three pins and the cap that joins two of them (clearJumper)
 // Those that stand side by side with one label for all of them share a list, `row`.
 // This one sits between `near` and `far`, two cells apart along `out`.
 export function makePassive(near, out, type = 'res') {
@@ -328,6 +330,16 @@ export function makeCrystal([p, q], out, gap) {
   return { ...can, kind: 'passive', type: 'crystal' };
 }
 
+// The kind a clock that shows the time runs on: a thin metal tube lying flat, on two legs. It
+// swings 32,768 times a second, which is 2 to the 15th, so halved fifteen times it is a second.
+export function makeTube(pair, out, gap) {
+  const [near, far] = [gap + 1, gap + 5].map((k) => scale(out, k));
+  return {
+    kind: 'passive', type: 'crystal', tube: true, ...boxOf([add(pair[0], near), add(pair[1], far)]),
+    sides: [{ out: scale(out, -1), pins: pair.map((pin) => add(pin, scale(out, gap))) }], label: '',
+  };
+}
+
 export const allPins = (part) => [...new Set(part.sides.flatMap((side) => side.pins))];
 export const centre = (part) => [(part.x0 + part.x1) / 2, (part.y0 + part.y1) / 2];
 
@@ -365,6 +377,8 @@ export function claimPart(grid, part) {
       if (dx) for (const y of [part.y0 - 1, part.y1 + 1]) if (part.x0 + k <= part.x1) claim(part.x0 + k, y);
     }
   }
+  // And the jumper by the outline printed round its pins.
+  if (part.type === 'jumper') for (let x = part.x0 - 1; x <= part.x1 + 1; x += 1) for (let y = part.y0 - 1; y <= part.y1 + 1; y += 1) claim(x, y);
   if (part.kind !== 'power' && part.type !== 'fan') return;
   if (HOUSED.has(part.type)) {
     for (let x = part.x0 - 1; x <= part.x1 + 1; x += 1) for (let y = part.y0 - 1; y <= part.y1 + 1; y += 1) claim(x, y);
@@ -958,7 +972,7 @@ const PROBE_NAMES = ['CLK', 'SDA', 'SCL', 'TX', 'RX', 'IRQ', 'CS', 'MISO', 'MOSI
 // named by number (U12) take theirs from here too.
 const LETTERS = Object.freeze({
   res: 'R', series: 'R', shunt: 'R', cap: 'C', coupling: 'C', round: 'C', can: 'C', bulk: 'C', coil: 'L', bead: 'FB', fuse: 'F', led: 'D', diode: 'D', guard: 'D',
-  relay: 'K', flyback: 'D', tell: 'D', driver: 'Q', dip: 'SW',
+  relay: 'K', flyback: 'D', tell: 'D', driver: 'Q', dip: 'SW', buzzer: 'BZ', jumper: 'JP',
   match: 'L', antenna: 'ANT', coax: 'J', digits: 'DS', crystal: 'Y', button: 'SW', plug: 'J', atx: 'J', fan: 'J', fet: 'Q', reg: 'U', cell: 'BT', magnetics: 'T',
 });
 const BAND = 12; // cells
@@ -1196,12 +1210,15 @@ export function printBoard(grid, { chips, traces, holes, vias, reserved, plate, 
     const half = widthOfText(part.ref) / 2;
     if (hasBody(part) || HOUSED.has(part.type)) {
       // Clear of what stands out from its body: a port's tabs, a plug's housing, a slot's latch.
-      const past = part.kind === 'port' || HOUSED.has(part.type) ? 9 : part.kind === 'slot' ? 5 : part.type === 'flyback' ? 4 : 0;
-      const named = HOUSED.has(part.type) || (['slot', 'ribbon', 'coax'].includes(part.kind) && part.type !== 'terminal') || ['digits', 'dip'].includes(part.type); // the name goes with the number
+      const past = part.kind === 'port' || HOUSED.has(part.type) ? 9 : part.kind === 'slot' ? 5 : part.type === 'flyback' ? 4 : part.type === 'jumper' ? 5 : 0;
+      const named = HOUSED.has(part.type) || (['slot', 'ribbon', 'coax'].includes(part.kind) && part.type !== 'terminal') || ['digits', 'dip', 'jumper'].includes(part.type); // the name goes with the number
       const around = (long, out = past) => [[mx, y0 - CELL - out], [mx, y1 + CELL + out], [x1 + 8 + out + long, my], [x0 - 8 - out - long, my], [x1 + CELL + out, y0 + long, true], [x0 - CELL - out, y0 + long, true], [x1 + 8 + out + long, y0 + 4], [x1 + 8 + out + long, y1 - 4]];
       // (Its name may be a little further off, where a line runs close round it.)
       const full = widthOfText(`${part.ref} ${part.label}`) / 2;
-      if (!named || !write(`${part.ref} ${part.label}`, [0, 1, 2].flatMap((k) => around(full, past + k * CELL)))) write(part.ref, around(half));
+      if (named && write(`${part.ref} ${part.label}`, [0, 1, 2].flatMap((k) => around(full, past + k * CELL)))) continue;
+      write(part.ref, part.type === 'buzzer' ? [0, 1].flatMap((k) => around(half, k * CELL)) : around(half));
+      // The jumper's name is worth having even apart from its number: it says what it does.
+      if (part.type === 'jumper') write(part.label, [0, 1, 2].flatMap((k) => around(widthOfText(part.label) / 2, past + k * CELL)));
       continue;
     }
     const upright = part.x0 === part.x1;
@@ -1265,7 +1282,7 @@ export const KINDS = Object.freeze({
   control: { ports: ['LAN', 'USB'], mixed: true, without: ['BMC', 'GPU', 'CODEC', 'LPT', 'AUDIO', 'F_AUDIO', 'USB3'], headers: [1, 2], pinned: 0.18, fans: 0 },
 });
 export const BOARD_KINDS = Object.freeze(Object.keys(KINDS));
-// What a control board has every time on a desktop's screen, by its label or else its type
+// What a control board has every time on a desktop's screen, by its label, its type or what is so of it
 // (owner request, December 26, 2026: "every component to always spawn so the board looks very
 // natural", with exceptions for smaller screens). An industrial board really can have all of
 // these. planBoard lays another one out where any of them found no room.
@@ -1273,9 +1290,10 @@ export const EVERY = Object.freeze([
   'HDMI', 'USB', 'LAN', 'GPU', 'HUB', 'NIC', 'MCU', 'ADDR', 'relay', 'PWM', 'fuse', 'diode', 'shunt', 'reg', 'CR2032', 'BIOS', 'RST', 'CODE',
   'M.2', 'pcie', 'SATA1', 'HBA', 'OUT', 'MIC', 'CODEC', 'header', 'SoC', 'FPGA', 'WAFF-1', 'SIO',
   'memory', 'bulk', 'TPM', 'ROM', 'HSM', 'PMIC', 'EMMC', 'CLKGEN', 'CPLD', 'RTC',
-  'PHY', 'ADC', 'RETIMER', 'DSP', // (but on the smallest, which may do without these)
+  'beats',
+  'buzzer', 'jumper', 'tube', 'PHY', 'ADC', 'RETIMER', 'DSP', // (but on the smallest, which may do without these)
 ]);
-export const SPARE_NAMES = 4; // how many of them those are
+export const SPARE_NAMES = 7; // how many of them those are
 // How often each comes up. Every time a control board (owner request, December 26, 2026: "it
 // looks too good"), an exception to the 42% rule. The other kinds still work and are tested, and
 // any of them comes back by giving it a share here; it was desktop 0.42 and the rest evenly.

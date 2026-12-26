@@ -19,7 +19,7 @@ import { startCanvas } from './canvas-bg.js';
 import { sessionStore, readJson, writeJson } from '../core/storage.js';
 import { SESSION_KEYS } from '../core/constants.js';
 import { COLORS, planBoard } from './circuit-layout.js';
-import { CELL, rand, add, scale, dot, shuffle, isLogic, isNet, allPins, outline, SIGNAL, COPPER, INPUT_PARTS, PLATE } from './circuit-parts.js';
+import { CELL, rand, add, scale, dot, shuffle, isLogic, isNet, allPins, outline, centre, SIGNAL, COPPER, INPUT_PARTS, PLATE } from './circuit-parts.js';
 
 // (planBoard is the only thing with a seed: what moves on the board is new every time.)
 const random = Math.random;
@@ -299,6 +299,38 @@ export function makeCodes(parts, { booting = false } = {}) {
     code: () => CODES[at],
     poke(part) {
       if (part === display && at < CODES.length - 1) at += 1;
+    },
+  };
+}
+
+// The buzzer's one beep (buzzer in circuit-layout.js; owner go, December 26, 2026): a board
+// gives a single short one when it has started and all is well. So it waits until the display
+// says so, if there is one (makeCodes), and for the signal to get to it; after that it is
+// silent for as long as the board is on, whatever its line does, for a beep later on would be
+// an alarm. Seen, not heard: rings that spread from its hole (rings). Exported for tests.
+const BEEP = 0.9; // seconds
+const BEEP_RING = 0.5; // seconds each ring takes to spread and fade
+const BEEP_STEP = 0.15; // from one ring to the next
+export function makeBeeper(parts, codes, { booting = false } = {}) {
+  const buzzer = parts.find((part) => part.type === 'buzzer') || null;
+  let due = booting && Boolean(buzzer);
+  let age = Infinity;
+  return {
+    buzzer,
+    tick(dt) { age += dt; },
+    poke(part) {
+      if (!due || part !== buzzer || (codes.display && codes.code() !== CODES[CODES.length - 1])) return;
+      due = false;
+      age = 0;
+    },
+    // Each ring there is now: how far it has spread and how strong it still is, both 0 to 1.
+    rings() {
+      const list = [];
+      for (let from = 0; from < BEEP - BEEP_RING + 0.001; from += BEEP_STEP) {
+        const at = (age - from) / BEEP_RING;
+        if (at >= 0 && at < 1) list.push([at, 1 - at]);
+      }
+      return list;
     },
   };
 }
@@ -910,6 +942,99 @@ function drawButton(b, part, [x, y, w, h]) {
   b.fillText(part.label, x + w / 2, y + h / 2);
 }
 
+// A clock's crystal (makeTube): a bright metal tube lying flat, held by its two thin legs.
+function drawTube(b, part, [x, y, w, h]) {
+  const [{ out: [dx, dy], pins }] = part.sides;
+  const [cx, cy] = [x + w / 2, y + h / 2];
+  b.strokeStyle = `rgba(${INK.path}, 0.75)`;
+  b.lineWidth = 1.6;
+  b.beginPath();
+  for (const [px, py] of pins) {
+    // From its pad to the near end of the tube, the two a little closer together there.
+    b.moveTo(px * CELL, py * CELL);
+    b.lineTo(dx ? cx + dx * (w / 2) : cx + (px * CELL - cx) * 0.6, dx ? cy + (py * CELL - cy) * 0.6 : cy + dy * (h / 2));
+  }
+  b.stroke();
+  const [bx, by, bw, bh] = dx ? [x, y - 1, w, h + 2] : [x - 1, y, w + 2, h];
+  b.fillStyle = `rgba(${INK.pour}, 0.95)`;
+  b.strokeStyle = `rgba(${INK.path}, 0.85)`;
+  b.lineWidth = 1.2;
+  roundedBox(b, bx, by, bw, bh, 4);
+  b.fill();
+  b.stroke();
+  // The base its legs come out of.
+  b.fillStyle = `rgba(${INK.path}, 0.7)`;
+  if (dx) b.fillRect(dx > 0 ? bx + bw - 5 : bx + 2, by + 1, 3, bh - 2);
+  else b.fillRect(bx + 1, dy > 0 ? by + bh - 5 : by + 2, bw - 2, 3);
+  b.save();
+  b.translate(cx - dx * 2, cy - dy * 2);
+  if (dy) b.rotate(-Math.PI / 2);
+  b.fillStyle = `rgba(${INK.path}, 1)`;
+  b.fillText(part.label, 0, 0);
+  b.restore();
+}
+
+// The buzzer: a round case with the hole its sound comes out of, and a plus by the pin
+// it is driven by.
+const buzzerRim = (part) => ((part.x1 - part.x0) / 2) * CELL - 2; // px from its middle
+function drawBuzzer(b, part, [x, y, w, h]) {
+  const rim = buzzerRim(part);
+  const [cx, cy] = [x + w / 2, y + h / 2];
+  const [ox, oy] = part.sides[0].out;
+  b.fillStyle = `rgba(${INK.path}, 0.75)`;
+  for (const { out, pins: [[px, py]] } of part.sides) b.fillRect(px * CELL - out[0] * 5 - (out[0] ? 7 : 3), py * CELL - out[1] * 5 - (out[0] ? 3 : 7), out[0] ? 14 : 6, out[0] ? 6 : 14);
+  b.strokeStyle = `rgba(${INK.path}, 0.8)`;
+  b.lineWidth = 1.4;
+  const ring = (radius, fill) => {
+    b.beginPath();
+    b.arc(cx, cy, radius, 0, Math.PI * 2);
+    if (fill) {
+      b.fillStyle = fill;
+      b.fill();
+    }
+    b.stroke();
+  };
+  ring(rim, `rgba(${INK.board}, 1)`);
+  b.strokeStyle = `rgba(${INK.path}, 0.35)`;
+  b.lineWidth = 1;
+  ring(rim * 0.79);
+  b.strokeStyle = `rgba(${INK.path}, 0.8)`;
+  ring(rim * 0.16, 'rgba(0, 0, 0, 1)');
+  b.fillStyle = `rgba(${INK.path}, 1)`;
+  b.fillText('+', cx + ox * rim * 0.55, cy + oy * rim * 0.55);
+}
+
+// The clear-settings jumper: three pins, and the cap over the two it joins, with the little
+// ridge fingers pull it off by.
+function drawJumper(b, part, [x, y, w, h]) {
+  b.strokeStyle = `rgba(${INK.path}, 0.45)`;
+  b.lineWidth = 1;
+  b.strokeRect(x - 2, y - 2, w + 4, h + 4);
+  const row = [part.sides[1].pins[0], part.sides[0].pins[0], part.sides[1].pins[1]];
+  b.strokeStyle = `rgba(${INK.ring}, 0.6)`;
+  b.lineWidth = 1.6;
+  row.forEach(([px, py], i) => {
+    b.beginPath();
+    if (i) b.arc(px * CELL, py * CELL, 3.6, 0, Math.PI * 2);
+    else b.rect(px * CELL - 3.5, py * CELL - 3.5, 7, 7);
+    b.stroke();
+  });
+  const [[ax, ay], [bx, by]] = row;
+  const box = [Math.min(ax, bx) * CELL - 6.5, Math.min(ay, by) * CELL - 6.5, Math.abs(bx - ax) * CELL + 13, Math.abs(by - ay) * CELL + 13];
+  b.fillStyle = `rgba(${INK.violet}, 1)`;
+  b.strokeStyle = `rgba(${INK.ring}, 0.9)`;
+  b.lineWidth = 1.2;
+  roundedBox(b, ...box, 2.5);
+  b.fill();
+  b.stroke();
+  b.beginPath();
+  const [cx, cy] = [box[0] + box[2] / 2, box[1] + box[3] / 2];
+  const [rx, ry] = ay === by ? [8, 0] : [0, 8];
+  b.moveTo(cx - rx, cy - ry);
+  b.lineTo(cx + rx, cy + ry);
+  b.stroke();
+}
+
 // The pads a power part's row runs through, wide ones for the current, and a transistor's gate, as
 // [x, y, w, h] in px (the connector's are drawn with it).
 function powerPads(part) {
@@ -1453,8 +1578,9 @@ function drawPart(b, part, backdrop) {
     (part.kind === 'coax' ? drawCoax : drawDigits)(b, part);
     return;
   }
-  if (['cell', 'button', 'dip'].includes(part.type)) {
-    ({ cell: drawCell, button: drawButton, dip: drawDip })[part.type](b, part, outline(part));
+  const own = part.tube ? drawTube : { cell: drawCell, button: drawButton, dip: drawDip, buzzer: drawBuzzer, jumper: drawJumper }[part.type];
+  if (own) {
+    own(b, part, outline(part));
     return;
   }
   if (part.kind === 'header') {
@@ -2115,7 +2241,8 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
       if (isLogic(trace.chip) || trace.chip.type === 'plug' || trace.supply) turns[i].lines.push(trace);
       continue;
     }
-    if (lineFlow(trace) === 'beat' && trace.chip.kind === 'passive') continue; // set off by the line before it (tick)
+    // Set off by the line before it (tick): a heartbeat's second half, and the jumper's line.
+    if ((lineFlow(trace) === 'beat' && trace.chip.kind === 'passive') || (trace.chip.type === 'jumper' && trace.end)) continue;
     const own = heroFlow(trace) ? [trace] : trace.bus && trace.bus.length ? trace.bus : [trace];
     const lines = own.filter((t) => index.has(t));
     const key = lines[0] || trace;
@@ -2156,8 +2283,9 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
     // but in a fresh random order every round (owner request, October 16, 2026: not a
     // uniform sweep).
     if (flow === 'rail') return { part, flow, list: shuffle(list), next: 0, step: RAIL_STEP, at: 0, last: -Infinity };
-    // A crystal ticks at one fixed rate of its own.
-    if (flow === 'clock') return { part, flow, list, next: 0, step: rand(CLOCK_TICK[0], CLOCK_TICK[1]), at: random(), last: -Infinity };
+    // A crystal ticks at one fixed rate of its own: once a second exactly for the clock's
+    // (makeTube), which is what it is for.
+    if (flow === 'clock') return { part, flow, list, next: 0, step: list[0].end.tube ? 1 : rand(CLOCK_TICK[0], CLOCK_TICK[1]), at: random(), last: -Infinity };
     if (flow === 'beat') return { part, flow, list, next: 0, step: HEARTBEAT, at: random(), last: -Infinity };
     // MKb<3, the heart of the board (owner request, October 16, 2026), beats faster.
     const pace = part && part.hero ? HEART_PACE : 1;
@@ -2352,7 +2480,8 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         }
         const first = landed.length;
         // Down the row: transistor (or regulator) to coil to capacitor to the power plane.
-        // A heartbeat goes on through its resistor the same way.
+        // A heartbeat goes on through its resistor the same way, and the clear-settings line
+        // through its jumper's cap.
         if (trace.next && index.has(trace.next)) fire({ flow: lineFlow(trace), way: 'out', lines: [trace.next], load: pulse.load });
         if (pulse.clock) landed.push({ clock: trace.end, color });
         else if (pulse.inward) landed.push({ part: trace.chip, color, inward: true });
@@ -2463,7 +2592,8 @@ export function startCircuit({ still = false, resume = false } = {}) {
       let flashes = [];
       let lights = makeLights([]); // the chips' processing dots
       let leds = makeLeds([]); // the status lights
-      let codes = makeCodes([]); // the display on a desktop's board
+      let codes = makeCodes([]); // the display that shows how far the board has started
+      let beeper = makeBeeper([], codes); // and the buzzer that says when it has
       let traffic = makeTraffic([]);
       let ambient = makeAmbient([]); // stubs, resistors and escaping buses
       let quiet = []; // traces that are not part-to-part nets
@@ -2686,6 +2816,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         lights = makeLights(chips, { visible: (dot) => dot.x <= width + 4 && dot.y <= height + 4 });
         leds = makeLeds(chips);
         codes = makeCodes(chips, { booting: session.fresh && !still });
+        beeper = makeBeeper(chips, codes, { booting: session.fresh && !still });
         flashes = [];
         drawBoard();
         restorePulses();
@@ -2802,6 +2933,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
           }
           lights.tick(dt);
           leds.tick(dt);
+          beeper.tick(dt);
           // The quiet lines (makeAmbient). A signal coming in to a part sometimes sets
           // it sending data over a net, as input would.
           for (const landed of ambient.tick(dt)) {
@@ -2816,6 +2948,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
             else if (landed.part) {
               flashes.push({ part: landed.part, life: 0.4, color: landed.color });
               codes.poke(landed.part);
+              beeper.poke(landed.part);
               // Through a small part and out the other side: its far line goes next, and a
               // status light at the end of it blinks.
               if (landed.part.kind === 'passive' && !landed.inward) {
@@ -2936,6 +3069,14 @@ export function startCircuit({ still = false, resume = false } = {}) {
             strokeDigits(ctx, codes.display, codes.code(), `rgba(${COLORS[0]}, 0.95)`, 3);
           }
           ctx.lineWidth = 1.5;
+          // The beep, out from the hole to well past the rim.
+          for (const [spread, level] of beeper.rings()) {
+            const [x, y] = centre(beeper.buzzer).map((v) => v * CELL);
+            ctx.beginPath();
+            ctx.arc(x, y, 5 + spread * buzzerRim(beeper.buzzer) * 1.5, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(${COLORS[2]}, ${(level * 0.8).toFixed(3)})`;
+            ctx.stroke();
+          }
           for (const flash of flashes) {
             if (flash.current) continue; // drawn above
             if (flash.part && flash.part.kind === 'antenna') {
@@ -2954,9 +3095,9 @@ export function startCircuit({ still = false, resume = false } = {}) {
                   ctx.arc(x, y, ROUND, 0, Math.PI * 2);
                   ctx.stroke();
                 }
-              } else if (['can', 'cell', 'coax'].includes(flash.part.type)) {
+              } else if (['can', 'cell', 'coax', 'buzzer'].includes(flash.part.type)) {
                 ctx.beginPath();
-                ctx.arc(fx + fw / 2, fy + fh / 2, fw / 2, 0, Math.PI * 2);
+                ctx.arc(fx + fw / 2, fy + fh / 2, flash.part.type === 'buzzer' ? buzzerRim(flash.part) : fw / 2, 0, Math.PI * 2);
                 ctx.stroke();
               } else ctx.strokeRect(fx, fy, fw, fh);
               continue;
