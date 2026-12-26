@@ -110,7 +110,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'stage',
       act: 'red',
-      text: 'Stage the campaign: look over the look-alike domain and the message, then start the landing page.',
+      text: 'Look over the look-alike domain and the message, then start the landing page.',
       when: Object.freeze({ match: 'all', commands: Object.freeze(['hookline page up corp-signin']) }),
       hints: Object.freeze([
         'A campaign needs somewhere for the link to land before anything is sent.',
@@ -145,7 +145,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'use',
       act: 'red',
-      text: 'Use the access once, as the rules allow: sign in and add one forwarding filter.',
+      text: 'Use the access once, as the rules allow, to add one forwarding filter.',
       needs: Object.freeze(['mail01']),
       when: Object.freeze({ match: 'all', commands: Object.freeze(['hookline use analyst']), outcome: 'ok' }),
       hints: Object.freeze([
@@ -247,7 +247,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'mail-log',
       act: 'blue',
-      text: "Read mail01's log: who received the lure, where it came from, and whether the password was used.",
+      text: "Read mail01's log to see who got the lure, where it came from, and whether the password was used.",
       when: Object.freeze({ match: 'all', reads: Object.freeze([MAIL_LOG]) }),
       ask: Object.freeze({
         questions: Object.freeze([
@@ -281,7 +281,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'clicked',
       act: 'blue',
-      text: "Read router01's DNS log: who looked up the landing page, and where does it live?",
+      text: "Read router01's DNS log to see who looked up the landing page and where it lives.",
       when: Object.freeze({ match: 'all', reads: Object.freeze([DNS_LOG]) }),
       ask: Object.freeze({
         questions: Object.freeze([
@@ -392,7 +392,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'block',
       act: 'blue',
-      text: 'Block c0rp.example: refuse its mail on mail01 and sinkhole its names on router01.',
+      text: 'Block c0rp.example by refusing its mail on mail01 and sinkholing its names on router01.',
       needs: Object.freeze(['mail01', 'router01']),
       when: Object.freeze({ match: 'all', labStates: Object.freeze({ mail01: Object.freeze({ senderBlock: 'on' }), router01: Object.freeze({ dns: 'sinkhole' }) }) }),
       hints: Object.freeze([
@@ -404,7 +404,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'contain',
       act: 'blue',
-      text: "Contain analyst's account: remove the filter, lock the account and end the stolen session.",
+      text: "Contain analyst's account by removing the filter, locking the account and ending the stolen session.",
       needs: Object.freeze(['mail01']),
       when: Object.freeze({ match: 'all', labStates: Object.freeze({ mail01: Object.freeze({ rule: 'none', account: 'locked', sessions: 'none' }) }) }),
       hints: Object.freeze([
@@ -416,7 +416,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'replay-send',
       act: 'blue',
-      text: 'Prove it from ubuntu-red: send the lure again. mail01 should refuse it.',
+      text: 'Send the lure again from ubuntu-red and see mail01 refuse it.',
       needs: Object.freeze(['ubuntu-red', 'mail01']),
       when: Object.freeze({
         match: 'all',
@@ -435,7 +435,7 @@ export const PHISH_1 = Object.freeze({
     Object.freeze({
       id: 'replay-login',
       act: 'blue',
-      text: 'Then use the captured access again. It should be refused. Answer the closing questions to close the ticket.',
+      text: 'Use the captured access again from ubuntu-red and see it refused, then answer the closing questions.',
       needs: Object.freeze(['ubuntu-red', 'mail01']),
       // The closing questions come last, once the evidence is kept and every fix and the
       // first replay are done (an early replay is remembered, so nothing is lost).
