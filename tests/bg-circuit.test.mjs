@@ -4,9 +4,9 @@
 // requests, October 14, 2026: the board has to read as a real routed circuit).
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planBoard, heartIsOpen } from '../site/assets/js/ui/circuit-layout.js';
-import { isNet, kindOf, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
-import { makeTraffic, makeAmbient, makeLights, makeLeds, makeCodes, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
+import { planBoard } from '../site/assets/js/ui/circuit-layout.js';
+import { isNet, heartIsOpen, kindOf, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
+import { makeTraffic, makeAmbient, makeLights, makeLeds, makeCodes, makeBeeper, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set
 // again before each test, so a run gives the same result every time and a test that fails
@@ -80,7 +80,7 @@ test('traces never share a point or a crossing, and never run through a part, po
         const [x, y] = cell.split(',').map(Number);
         for (const c of chips) {
           // The rest are rows of pads: headers, the power connector, two-pad parts.
-          if (!['qfp', 'soic', 'bga', 'port', 'slot', 'ribbon', 'antenna', 'coax'].includes(c.kind) && !['digits', 'match', 'crystal', 'fet', 'coil', 'can', 'cell', 'button', 'bulk', 'series', 'coupling', 'round', 'fuse', 'diode', 'shunt', 'reg'].includes(c.type)) continue;
+          if (!['qfp', 'soic', 'bga', 'port', 'slot', 'ribbon', 'antenna', 'coax'].includes(c.kind) && !['digits', 'match', 'crystal', 'fet', 'coil', 'can', 'cell', 'button', 'bulk', 'series', 'coupling', 'round', 'fuse', 'diode', 'shunt', 'reg', 'buzzer', 'jumper'].includes(c.type)) continue;
           assert.ok(!(x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1), `point ${cell} inside a chip`);
         }
         assert.ok(onCard(trace) || !copper.has(cell), `point ${cell} inside the pour`);
@@ -240,9 +240,11 @@ test('the quiet lines wait for room rather than skip a turn, and skip lines out 
     assert.ok(ambient.pulses.filter((p) => !p.feed && !p.power).length <= Math.max(4, Math.max(...quiet.map((q) => q.bus.length))));
   }
   // (A phase of the power corner runs its whole row when any of it is in view, and so do a
-  // voltage regulator and a control board's relay.)
+  // voltage regulator and a control board's relay. What one line hands on to the next goes on
+  // whether that is in view or not.)
+  const handedOn = (trace) => quiet.some((t) => shown.has(t) && t.next === trace);
   const row = (trace) => (['phase', 'regulator', 'relay'].flatMap((key) => (trace[key] === undefined ? [] : quiet.filter((t) => t[key] === trace[key]))));
-  for (const trace of lit) assert.ok([trace, ...trace.bus, ...row(trace)].some((t) => shown.has(t)), 'only bundles in view');
+  for (const trace of lit) assert.ok([trace, ...trace.bus, ...row(trace)].some((t) => shown.has(t)) || handedOn(trace), 'only bundles in view');
   assert.ok(lit.size > 0);
 });
 
@@ -543,7 +545,9 @@ test('crystals sit beside a chip that keeps time, on a pair of its pins, the PCH
   let withPch = 0;
   for (const board of desktops) {
     const crystals = typed(board, 'crystal');
-    assert.ok(crystals.length >= 1 && crystals.length <= 4, `a few (${crystals.length})`);
+    // (And the thin one for the time of day, on a control board: stage 13.)
+    const usual = crystals.filter((part) => !part.tube).length;
+    assert.ok(usual >= 1 && usual <= 4, `a few (${usual})`);
     for (const crystal of crystals) {
       assert.match(crystal.label, /^Y\d$/);
       const pair = board.traces.filter((t) => t.end === crystal);
@@ -620,9 +624,10 @@ test('clocks tick steadily into their chip, and status lights are only ever driv
       for (const spot of landed) assert.ok(spot.clock ? spot.clock.type === 'crystal' : spot.part || Number.isFinite(spot.x));
     }
     assert.equal(ticks.size, typed(board, 'crystal').length, 'every crystal runs');
-    for (const times of ticks.values()) {
+    for (const [crystal, times] of ticks) {
       const beats = [...new Set(times)];
       const gaps = beats.slice(1).map((v, i) => v - beats[i]);
+      if (crystal.tube) assert.ok(Math.abs((beats.at(-1) - beats[0]) / gaps.length - 20) < 0.1, 'the clock\'s, once a second');
       assert.ok(gaps.length > 20 && Math.max(...gaps) - Math.min(...gaps) <= 2, `a fixed rate (${Math.min(...gaps)} to ${Math.max(...gaps)} frames)`);
     }
   }
@@ -1577,7 +1582,7 @@ const spotsOn = (trace) => (trace.path || trace.points).slice(1).flatMap(([x, y]
 test('every part has a number of its own, by kind, counted in reading order', () => {
   const LETTER = {
     res: 'R', shunt: 'R', cap: 'C', coupling: 'C', round: 'C', can: 'C', bulk: 'C', led: 'D', guard: 'D', diode: 'D', crystal: 'Y', coil: 'L', bead: 'FB', fuse: 'F', fet: 'Q', reg: 'U', plug: 'J', cell: 'BT', button: 'SW', magnetics: 'T', atx: 'J', fan: 'J', match: 'L', digits: 'DS', antenna: 'ANT', vram: 'U',
-    relay: 'K', flyback: 'D', tell: 'D', driver: 'Q', dip: 'SW',
+    relay: 'K', flyback: 'D', tell: 'D', driver: 'Q', dip: 'SW', buzzer: 'BZ', jumper: 'JP',
   };
   for (const board of printed) {
     const chips = board.chips.filter((part) => !part.onCard);
@@ -1673,7 +1678,7 @@ test('nothing printed touches a wire, a part, a via, a hole or other print', () 
     }
     for (const part of board.chips) {
       const body = { x0: part.x0 * PX, y0: part.y0 * PX, x1: part.x1 * PX, y1: part.y1 * PX };
-      const thin = (part.kind === 'passive' && !['crystal', 'button', 'bulk'].includes(part.type)) || ['series', 'coupling', 'fuse', 'diode'].includes(part.type);
+      const thin = (part.kind === 'passive' && !['crystal', 'button', 'bulk', 'buzzer', 'jumper'].includes(part.type)) || ['series', 'coupling', 'fuse', 'diode'].includes(part.type);
       for (const box of boxes) assert.ok(!overlap(box, body, thin ? 4 : 0), `${box.text} on ${part.ref}`);
     }
     // And real boards print a number by nearly everything.
@@ -1812,7 +1817,7 @@ test('every boot is a control board, whatever the window, and the other kinds ca
 test('each kind of board has only the parts that belong on it', () => {
   const has = (board, what) => board.chips.some((part) => [part.kind, part.type, part.label].includes(what));
   // (Only a control board has relays, and what goes with them.)
-  for (const board of [...desktops, ...edgeBoards, ...narrowBoards].filter(({ kind }) => kind !== 'control')) for (const what of ['relay', 'terminal', 'flyback', 'tell', 'driver', 'dip']) assert.ok(!has(board, what), `no ${what} on a ${board.kind}'s`);
+  for (const board of [...desktops, ...edgeBoards, ...narrowBoards].filter(({ kind }) => kind !== 'control')) for (const what of ['relay', 'terminal', 'flyback', 'tell', 'driver', 'dip', 'buzzer', 'jumper']) assert.ok(!has(board, what), `no ${what} on a ${board.kind}'s`);
   const never = {
     desktop: ['antenna', 'coax', 'ribbon', 'BMC', 'SWITCH', 'RADIO', 'edge', 'dp', 'vram'],
     laptop: ['pcie', 'sata', 'atx', 'header', 'lan', 'antenna', 'digits', 'BMC', 'SWITCH', 'NIC', 'edge', 'dp', 'vram', 'jack', 'round'],
@@ -1847,7 +1852,7 @@ test('on a desktop\'s screen a control board always has every component there is
       assert.ok(typed(board, 'relay').length === 4 && typed(board, 'reg').length >= 3, `four relays and a column of regulators, ${where}`);
       assert.ok(heartIsOpen(board), `and still open round MKb<3, ${where}`);
       // In view, not only on the part of the board past the window's edges.
-      for (const what of ['usb', 'hdmi', 'lan', 'sata', 'pcie', 'm2', 'jack', 'digits', 'relay', 'button', 'cell']) {
+      for (const what of ['usb', 'hdmi', 'lan', 'sata', 'pcie', 'm2', 'jack', 'digits', 'relay', 'button', 'cell', 'buzzer', 'jumper']) {
         assert.ok(typed(board, what).some((part) => part.x1 <= cols && part.y1 <= rows), `${what} in view, ${where}`);
       }
     }
@@ -1932,6 +1937,31 @@ test('several network ports have a chip each, and share the one behind those', (
   assert.ok(shared >= 14, `on nearly all of them (${shared})`);
 });
 
+// A light that beats for as long as its chip's program runs: on 42% of the time (owner's rule),
+// every 2.4 seconds exactly.
+function keepsBeat(board, light) {
+  const ambient = makeAmbient(quietOf(board), { cap: 110 });
+  const leds = makeLeds(board.chips);
+  const [led] = leds.leds.filter((one) => one.part === light);
+  const starts = [];
+  let on = 0;
+  const [from, to] = [6, 54]; // twenty beats, once it is under way
+  let was = 0;
+  for (let t = 0; t < to; t += 1 / 60) {
+    for (const landed of ambient.tick(1 / 60)) if (landed.part) leds.poke(landed.part);
+    leds.poke(light.driver); // data coming in to the chip must not set it off
+    leds.tick(1 / 60);
+    const [before, now] = [was, led.level];
+    was = now;
+    if (t < from) continue;
+    if (now > 0.5) on += 1 / 60;
+    if (now > 0.5 && before <= 0.5) starts.push(t);
+  }
+  assert.ok(Math.abs(on / (to - from) - 0.42) < 0.04, `on ${((100 * on) / (to - from)).toFixed(1)}% of the time`);
+  const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+  assert.ok(gaps.length >= 17 && gaps.every((gap) => Math.abs(gap - 2.4) < 0.05), `a steady beat (${gaps.map((gap) => gap.toFixed(2)).join(', ')})`);
+}
+
 test('a server\'s management chip has its own memory and flash, and a light that is on 42% of the time, on a steady beat', () => {
   let beating = 0;
   for (const board of ofKind('server')) {
@@ -1948,27 +1978,7 @@ test('a server\'s management chip has its own memory and flash, and a light that
     beating += 1;
     assert.equal(light.driver, chip);
     assert.ok(board.print.texts.some(({ text }) => text === 'BMC_HB') || board.cols < 192, 'with its name by it');
-    if (beating > 3) continue;
-    const ambient = makeAmbient(quietOf(board), { cap: 110 });
-    const leds = makeLeds(board.chips);
-    const [led] = leds.leds.filter((one) => one.part === light);
-    const starts = [];
-    let on = 0;
-    const [from, to] = [6, 54]; // twenty beats, once it is under way
-    let was = 0;
-    for (let t = 0; t < to; t += 1 / 60) {
-      for (const landed of ambient.tick(1 / 60)) if (landed.part) leds.poke(landed.part);
-      leds.poke(chip); // data coming in to the chip must not set it off
-      leds.tick(1 / 60);
-      const [before, now] = [was, led.level];
-      was = now;
-      if (t < from) continue;
-      if (now > 0.5) on += 1 / 60;
-      if (now > 0.5 && before <= 0.5) starts.push(t);
-    }
-    assert.ok(Math.abs(on / (to - from) - 0.42) < 0.04, `on ${((100 * on) / (to - from)).toFixed(1)}% of the time`);
-    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
-    assert.ok(gaps.length >= 17 && gaps.every((gap) => Math.abs(gap - 2.4) < 0.05), `a steady beat (${gaps.map((gap) => gap.toFixed(2)).join(', ')})`);
+    if (beating <= 3) keepsBeat(board, light);
   }
   assert.ok(beating >= 6, `on most (${beating})`);
 });
@@ -2020,6 +2030,103 @@ test('a display counts through the boot codes as word of each comes in, and stay
     assert.equal(makeCodes(board.chips).code(), '42', 'a board that is already up shows it at once');
   }
   assert.equal(makeCodes([]).display, null);
+});
+
+// ---------- A control board's last small parts ----------
+// (Owner go, December 26, 2026: the buzzer, the clear-settings jumper, the clock's crystal and
+// the running light. That a desktop's screen always shows them all is tested with EVERY.)
+
+const fullControls = [...desktops.filter(({ kind }) => kind === 'control'), ...[1, 2, 3, 4, 5].map((k) => planBoard(308, 164, 40, SEED * 100 + k, { cols: 308, rows: 164 }, 'control'))];
+const controls = [...fullControls, ...edgeBoards.filter(({ kind }) => kind === 'control')];
+
+test('the clock\'s crystal is a thin tube with two legs, the running light beats, and both say what they are', () => {
+  let said = 0;
+  for (const board of controls) {
+    const tubes = typed(board, 'crystal').filter((part) => part.tube);
+    if (fullControls.includes(board)) assert.equal(tubes.length, 1);
+    for (const tube of tubes) {
+      assert.deepEqual([tube.x1 - tube.x0, tube.y1 - tube.y0].sort(), [1, 4]);
+      assert.ok(board.traces.filter((t) => t.end === tube).every((t) => t.chip.label === 'RTC'), 'on the chip that tells the time');
+      assert.ok(!board.traces.some((t) => t.chip === tube), 'with nothing else to wire');
+    }
+    const lights = typed(board, 'led').filter((one) => one.beats);
+    assert.ok(lights.length <= 1 && lights.every((one) => one.driver.label === 'MCU'));
+    if (fullControls.includes(board) && ['RUN', '32.768KHZ'].every((text) => board.print.texts.some((one) => one.text === text))) said += 1;
+  }
+  assert.ok(said >= fullControls.length * 0.3, `with their names by them (${said} of ${fullControls.length})`);
+  for (const board of fullControls.slice(-2)) keepsBeat(board, typed(board, 'led').find((one) => one.beats));
+});
+
+test('the clear-settings jumper joins the PCH\'s line to its supply, and its third pin is ground', () => {
+  let found = 0;
+  let said = 0;
+  for (const board of controls) {
+    const [jumper, ...more] = typed(board, 'jumper');
+    assert.equal(more.length, 0);
+    if (!jumper) continue;
+    found += 1;
+    if (fullControls.includes(board) && board.print.texts.some(({ text }) => text.endsWith('CLR_CMOS'))) said += 1;
+    assert.equal(Math.max(jumper.x1 - jumper.x0, jumper.y1 - jumper.y0), 4, 'three pins in a row');
+    const lines = board.traces.filter((t) => t.chip === jumper);
+    assert.equal(lines.length, 3);
+    const toPch = lines.find((t) => t.end);
+    assert.equal(toPch.end.label, 'PCH');
+    const supply = lines.find((t) => t.flow === 'press');
+    assert.ok(supply.via && supply.next === toPch, 'from the supply, through the cap and on');
+    assert.ok(lines.find((t) => t !== toPch && t !== supply).via);
+    // Nothing reaches the PCH's line but what came through the cap.
+    if (found > 3) continue;
+    const ambient = makeAmbient(quietOf(board), { cap: 110 });
+    let [came, went] = [0, 0];
+    for (let t = 0; t < 40; t += 0.05) {
+      const before = new Set(ambient.pulses);
+      for (const { part, inward } of ambient.tick(0.05)) if (part === jumper && inward) came += 1;
+      for (const pulse of ambient.pulses) if (!before.has(pulse) && pulse.trace.chip === jumper && pulse.trace.end) went += 1;
+    }
+    assert.ok(went >= 2 && went <= came, `${came} came in and ${went} went on`);
+  }
+  assert.ok(found >= controls.length * 0.6 && said >= fullControls.length * 0.7, `${found} on ${controls.length}, ${said} with its name`);
+});
+
+test('the buzzer gives one beep once the board has started, and is silent from then on', () => {
+  let found = 0;
+  for (const board of controls) {
+    const [buzzer, ...more] = typed(board, 'buzzer');
+    assert.equal(more.length, 0);
+    if (!buzzer) continue;
+    found += 1;
+    const lines = board.traces.filter((t) => t.end === buzzer);
+    assert.ok(lines.length === 1 && lines[0].flow === 'drive' && lines[0].chip.kind === 'qfp', 'one line, out from a chip');
+    assert.ok(board.traces.filter((t) => t.chip === buzzer).every((t) => t.via) && board.traces.some((t) => t.chip === buzzer), 'and the other side to ground');
+    if (found > 4) continue;
+    const codes = makeCodes(board.chips, { booting: true });
+    const beeper = makeBeeper(board.chips, codes, { booting: true });
+    const silent = makeBeeper(board.chips, makeCodes(board.chips));
+    const ambient = makeAmbient(quietOf(board), { cap: 110 });
+    const beeps = [];
+    let was = false;
+    for (let t = 0; t < 90; t += 0.05) {
+      for (const { part } of ambient.tick(0.05)) {
+        codes.poke(part);
+        beeper.poke(part);
+        silent.poke(part);
+      }
+      const rings = beeper.rings();
+      assert.ok(rings.every(([spread, level]) => spread >= 0 && spread < 1 && level > 0 && level <= 1));
+      assert.equal(silent.rings().length, 0, 'not on a board that was up already');
+      if (rings.length && !was) {
+        assert.equal(codes.code(), '42', 'not before it has started');
+        beeps.push(t);
+      }
+      was = rings.length > 0;
+      beeper.tick(0.05);
+      silent.tick(0.05);
+    }
+    assert.equal(beeps.length, 1, `once (${beeps})`);
+    assert.ok(beeps[0] < 70, `in good time (${beeps[0].toFixed(0)} s)`);
+  }
+  assert.ok(found >= controls.length * 0.6, `${found} on ${controls.length}`);
+  assert.deepEqual(makeBeeper([], makeCodes([]), { booting: true }).rings(), []);
 });
 
 // ---------- Sound, the drive's light and the buttons ----------
