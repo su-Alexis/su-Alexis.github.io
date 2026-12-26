@@ -31,6 +31,9 @@ import { seatFiles, seatDirs, missionCommands } from './mission-engine.js';
 // The blue team's mail and DNS tools (Gone phishing): doveadm, postmap and passwd on
 // mail01, service on router01.
 import { MAIL_TOOLS } from './mail-tools.js';
+// The red team's campaign tool (Gone phishing, Act 1), on ubuntu-red.
+import { hookline } from './hookline.js';
+const LAB_TOOLS = Object.freeze({ ...MAIL_TOOLS, hookline: Object.freeze({ vm: 'ubuntu-red', run: hookline, package: null }) });
 
 // The network commands' pacing (owner request, October 11, 2026): their lines arrive over
 // time, like the real tools, through the console's streaming (each line's ms). Applied
@@ -707,6 +710,7 @@ const LINUX_HELP = Object.freeze({
   postmap: { usage: 'postmap /etc/postfix/sender_access', about: "Rebuild Postfix's lookup table from the file, so a change goes live (needs sudo).", onVm: 'mail01' },
   passwd: { usage: 'passwd -S|-l|-u <user>', about: 'Show, lock or unlock an account (needs sudo).', onVm: 'mail01' },
   service: { usage: 'service dnsmasq restart|reload|status', about: 'Restart the resolver so its configuration goes live.', onVm: 'router01' },
+  hookline: { usage: 'hookline <command>', about: "The red team's campaign tool for this authorized test (hookline help lists its commands).", onVm: 'ubuntu-red' },
   ufw: { usage: 'ufw status | ufw [delete] deny from <address>', about: "Show or change this machine's firewall (needs sudo). deny drops the packets.", needs: 'ufw' },
   whoami: { usage: 'whoami', about: 'Print the user you are logged in as.' },
   id: { usage: 'id', about: 'Print your user and group ids.' },
@@ -1096,6 +1100,7 @@ const BASH = Object.freeze({
   postmap: (args, g) => mailTool('postmap', args, g),
   passwd: (args, g) => mailTool('passwd', args, g),
   service: (args, g) => mailTool('service', args, g),
+  hookline: (args, g) => mailTool('hookline', args, g),
   // ufw ships with Ubuntu (desktop and server); elsewhere the shell does not know it.
   ufw: (args, g) => (hasUfw(g) ? ufw(g, args) : { lines: [err(g.image.shell === 'ash' ? '-ash: ufw: not found' : 'bash: ufw: command not found')], failed: true }),
   whoami: (args, g) => ({ lines: [out(isRoot(g) ? 'root' : g.vm.user)] }),
@@ -1112,10 +1117,11 @@ const BASH = Object.freeze({
   exit: () => ({ lines: [out("this is the VM's console. '_' minimizes it; 'vm stop' in tty1 powers it off.")] }),
 });
 
-// Gone phishing's tools (features/mail-tools.js) run only on their own machine; elsewhere
-// the shell answers as it would without them (Ubuntu offers the package to install).
+// Gone phishing's tools (features/mail-tools.js, features/hookline.js) run only on their
+// own machine; elsewhere the shell answers as it would without them (Ubuntu offers the
+// package to install where there is one).
 function mailTool(name, args, g) {
-  const tool = MAIL_TOOLS[name];
+  const tool = LAB_TOOLS[name];
   if (g.vm.id === tool.vm) return tool.run(g, args);
   if (name === 'passwd') return { lines: [err('passwd: (simulated) accounts are only managed on mail01 in this lab')], failed: true };
   if (g.image.apt && tool.package) return { lines: [err(`Command '${name}' not found, but can be installed with:`), err(' '), err(`sudo apt install ${tool.package}`), err(' ')], echo: name, failed: true };
@@ -1784,7 +1790,9 @@ function resultOf(guest, echo, failed, handled) {
     account: isRoot(guest) ? 'root' : guest.vm.user,
     outcome: !failed ? 'ok' : DENIED.includes(reason) ? 'denied' : 'failed',
     reason: failed ? reason : '',
-    evidence: evidenceFrom({ seat, target, contact: handled.contact }, stateOf(target, scenarioOf(guest))),
+    // contacts: several requests in one command (hookline use: IMAP, then ManageSieve).
+    evidence: [handled.contact, ...(Array.isArray(handled.contacts) ? handled.contacts : [])].filter(Boolean)
+      .flatMap((contact) => evidenceFrom({ seat, target, contact }, stateOf(target, scenarioOf(guest)))),
     // The file a read-only command read (cat, grep, tail, cp's source: its tree key), and
     // the lab VM a name lookup answered with (nslookup), for missions that ask for them.
     ...(typeof handled.read === 'string' && !failed ? { read: handled.read } : {}),

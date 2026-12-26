@@ -139,6 +139,7 @@ assets/js/data/scenarios/mail01.js
 assets/js/data/scenarios/router01.js
 assets/js/features/mail.js
 assets/js/features/mail-tools.js
+assets/js/features/hookline.js
 assets/js/data/mail.js
 assets/js/ui/theme.js
 assets/js/ui/rm-rf.js

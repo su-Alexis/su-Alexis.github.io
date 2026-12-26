@@ -18,7 +18,7 @@ test('the home page is search.example and every page link leads to a page', () =
       if (block.t === 'login' && block.success) assert.ok(Object.hasOwn(PAGES, block.success));
     }
     // Hosts are the lab plan's own (doctrine section 3) or the doctrine's search.example.
-    if (!key.startsWith('about:')) assert.match(key.split('/')[0], /^([a-z0-9-]+\.)?(lab|corp|search)\.example$/);
+    if (!key.startsWith('about:')) assert.match(key.split('/')[0], /^([a-z0-9-]+\.)?(lab|corp|c0rp|search)\.example$/);
     if (page.host) assert.ok(VMS.some((vm) => vm.id === page.host));
   }
 });

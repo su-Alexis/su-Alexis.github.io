@@ -11,9 +11,9 @@
 // the employee is ws01's user, and nothing is ever sent, resolved or collected for real.
 // The lab never shows or keeps a password: the campaign only records that one was given.
 //
-// Built in stages (December 26, 2026). Stage 1: the acts, Act 1's scope step and Act 2's
-// first step. Later stages add mail01's trail, the Mail app, the rest of each act and the
-// finale.
+// Built in stages (December 26, 2026): the acts (stage 1), mail01's and router01's trail
+// (2), the Mail app (3), Act 2 and the finale (4), and Act 1 with hookline and the
+// scripted click (5; features/hookline.js).
 
 const RED_HOME = 'home/operator';
 const MAIL_LOG = 'var/log/remote/mail01/mail.log';
@@ -69,6 +69,7 @@ export const PHISH_1 = Object.freeze({
       briefing: Object.freeze([
         'Corp (corp.example) has hired the Lab Ops red team for a phishing-awareness test, and you are the red team, working from ubuntu-red.',
         'Read the rules of engagement in your home folder before anything else, and stay inside them: this is an authorized test, and everything you do will be reviewed.',
+        'Your campaign tool is hookline (hookline help). The employee reads mail on ws01, so keep ws01 powered on while you wait for the click.',
       ]),
     }),
     Object.freeze({
@@ -93,6 +94,113 @@ export const PHISH_1 = Object.freeze({
         'Every authorized test starts with its scope: what you may do, to whom, and when to stop.',
         'The rules are a text file in your home folder. ls shows it.',
         'Type: cat ~/rules-of-engagement.txt',
+      ]),
+    }),
+    Object.freeze({
+      id: 'recon',
+      act: 'red',
+      text: 'Find the server that takes Corp\'s mail.',
+      when: Object.freeze({ match: 'all', commands: Object.freeze(['nslookup -type=mx corp.example']) }),
+      hints: Object.freeze([
+        'Mail for a domain goes wherever its MX record points.',
+        'nslookup can ask for a record type other than an address: -type=mx.',
+        'Type: nslookup -type=mx corp.example',
+      ]),
+    }),
+    Object.freeze({
+      id: 'stage',
+      act: 'red',
+      text: 'Stage the campaign: look over the look-alike domain and the message, then start the landing page.',
+      when: Object.freeze({ match: 'all', commands: Object.freeze(['hookline page up corp-signin']) }),
+      hints: Object.freeze([
+        'A campaign needs somewhere for the link to land before anything is sent.',
+        'hookline domains and hookline template it-desk show what the test will use; hookline page up starts the landing page.',
+        'Type: hookline page up corp-signin',
+      ]),
+    }),
+    Object.freeze({
+      id: 'send',
+      act: 'red',
+      text: 'Send the one message the rules allow, to analyst@corp.example.',
+      needs: Object.freeze(['mail01']),
+      when: Object.freeze({ match: 'all', commands: Object.freeze(['hookline send it-desk analyst@corp.example']), evidence: Object.freeze(['e-mail01-lure-delivered-ubuntu-red']) }),
+      hints: Object.freeze([
+        'One message, one employee: the rules of engagement are the scope.',
+        'hookline send takes the template and the address. Corp\'s mail server must be powered on to accept it.',
+        'Type: hookline send it-desk analyst@corp.example',
+      ]),
+    }),
+    Object.freeze({
+      id: 'click',
+      act: 'red',
+      text: 'Wait for the employee to click (hookline status shows it).',
+      needs: Object.freeze(['ws01']),
+      when: Object.freeze({ match: 'all', seats: Object.freeze(['ws01']), evidence: Object.freeze(['e-router01-dns-lure-ws01']) }),
+      hints: Object.freeze([
+        'Real campaigns wait on people. Here the employee at ws01 reads the message a few seconds after it arrives.',
+        'ws01 must be powered on. hookline status shows the click and the sign-in when they come.',
+        'Keep ws01 on, wait a few seconds, then type: hookline status',
+      ]),
+    }),
+    Object.freeze({
+      id: 'use',
+      act: 'red',
+      text: 'Use the access once, as the rules allow: sign in and add one forwarding filter.',
+      needs: Object.freeze(['mail01']),
+      when: Object.freeze({ match: 'all', commands: Object.freeze(['hookline use analyst']), outcome: 'ok' }),
+      hints: Object.freeze([
+        'Showing impact is part of the test, and the rules say exactly how far to go.',
+        'hookline sessions lists what the landing page captured; hookline use signs in with it once.',
+        'Type: hookline use analyst',
+      ]),
+    }),
+    Object.freeze({
+      id: 'findings',
+      act: 'red',
+      text: 'Write up the campaign for the client.',
+      dependsOn: Object.freeze(['use']),
+      when: Object.freeze({ match: 'all', commands: Object.freeze(['hookline report']) }),
+      ask: Object.freeze({
+        questions: Object.freeze([
+          q({
+            id: 'result',
+            prompt: 'What did the campaign achieve?',
+            options: Object.freeze([
+              opt('one', 'One of one target clicked and signed in, and the access was used once'),
+              opt('none', 'Nobody clicked'),
+              opt('all', 'Every Corp mailbox was taken over'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['one']) }),
+          }),
+          q({
+            id: 'trace',
+            prompt: "Which of these will the blue team find in Corp's logs? Choose all.",
+            multiple: true,
+            options: Object.freeze([
+              opt('delivery', "The message's delivery, in mail01's log"),
+              opt('lookup', "The click's lookup of login.c0rp.example, in router01's log"),
+              opt('signin', 'The sign-in from ubuntu-red, in mail01\'s log'),
+              opt('filter', 'The filter being stored, in mail01\'s log'),
+              opt('password', 'The password the employee typed'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['delivery', 'lookup', 'signin', 'filter']) }),
+          }),
+          q({
+            id: 'advice',
+            prompt: 'What would you recommend to Corp?',
+            options: Object.freeze([
+              opt('layers', 'Refuse look-alike senders, block their names in DNS, and keep teaching staff to report'),
+              opt('blame', 'Discipline the employee who clicked'),
+              opt('nothing', 'Nothing: one click is not a problem'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['layers']) }),
+          }),
+        ]),
+      }),
+      hints: Object.freeze([
+        'A test is only useful if the client can trace it and close it.',
+        'hookline report summarises the campaign. Every step you took left a line somewhere.',
+        'Type: hookline report, then answer in Tickets.',
       ]),
     }),
     // ---------- Act 2: blue, on ubuntu-blue ----------
@@ -389,6 +497,21 @@ export const PHISH_1 = Object.freeze({
     }),
   ]),
   content: Object.freeze({
+    // The landing page, as a browser in the lab shows it (data/lab-web.js mission pages).
+    // It has no sign-in fields on purpose: the employee's visit is scripted, and nothing
+    // here could collect anything.
+    pages: Object.freeze([
+      Object.freeze({
+        id: 'login.c0rp.example/corp/confirm',
+        vm: 'ubuntu-red',
+        title: 'Corp | Confirm your mailbox',
+        blocks: Object.freeze([
+          Object.freeze({ t: 'h1', text: 'Corp mailbox migration' }),
+          Object.freeze({ t: 'p', text: "Confirm your account to keep your mailbox after today's migration." }),
+          Object.freeze({ t: 'note', text: "Lab landing page (simulated) for ticket #1046. The sign-in fields are left out on purpose: the employee's visit in this lab is scripted, and no password is ever typed, shown or kept." }),
+        ]),
+      }),
+    ]),
     dirs: Object.freeze([
       Object.freeze({ vm: 'mail01', path: 'etc/postfix' }),
     ]),
@@ -410,6 +533,10 @@ export const PHISH_1 = Object.freeze({
       // dnsmasq runs with it.
       Object.freeze({ id: 'dnsmasqConf', vm: 'router01', path: 'etc/dnsmasq.conf', states: Object.freeze({ baseline: `${DNSMASQ_CONF}\n`, sinkhole: `${DNSMASQ_CONF}\naddress=/c0rp.example/\n` }) }),
       Object.freeze({ id: 'dns', vm: 'router01', states: Object.freeze({ normal: '', sinkhole: '' }) }),
+      // ubuntu-red: hookline's landing page, and whether it captured the employee's sign-in
+      // (a state only: the lab never shows or keeps a password).
+      Object.freeze({ id: 'page', vm: 'ubuntu-red', states: Object.freeze({ down: '', up: '' }) }),
+      Object.freeze({ id: 'captured', vm: 'ubuntu-red', states: Object.freeze({ none: '', analyst: '' }) }),
     ]),
     files: Object.freeze([
       // ---------- mail01: Corp's mail server ----------

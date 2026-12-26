@@ -29,7 +29,7 @@ const textOf = (result) => result.lines.map((line) => line.text);
 test('scenario IDs are a fixed, unique, storable allowlist', () => {
   assert.equal(new Set(SCENARIO_IDS).size, SCENARIO_IDS.length);
   for (const id of SCENARIO_IDS) {
-    assert.match(id, /^[es]-(web01|mail01|router01)-[A-Za-z0-9-]+$/);
+    assert.match(id, /^[es]-(web01|mail01|router01|ubuntu-red)-[A-Za-z0-9-]+$/);
     assert.ok(id.length <= LIMITS.identifierLength);
   }
   // No scenario machine leaves evidence on itself.
