@@ -62,6 +62,7 @@ const LAYOUT_TRIES = 24; // layouts tried for one that is open round MKb<3 (plan
 const PHONE_TRIES = 8; // the same on a phone, before the power corner is let in
 const PORT_LOOKS = 5; // how hard to look for room for all three connectors, then two, then one
 const PORT_TRIES = 10; // of those, how many may go by for want of a connector on the edge
+const SMALL_TRIES = 4; // the same in a small window, where a layout costs as much and seldom has it all
 const CARD_COLS = 80; // cells across from which a graphics card's end of the board can fit
 const PORT_ROOM = 8000; // cells in view from which a board should have one: any laptop or tablet
 const ROUTE_BUDGET = 1200000; // A* expansions per board, so a huge screen stays quick
@@ -76,9 +77,8 @@ const VIOLET_SHARE = 0.32;
 // take the large packages, the helpers the small ones, and only chips that boards carry
 // several of make up the repeated block.
 const BIG_NAMES = ['SoC', 'NIC', 'FPGA', 'WAFF-1', 'DSP', 'GPU', 'MCU', 'SIO', 'BMC'];
-// The kinds of board (owner go, December 25, 2026): each boot picks one, so that only parts
-// that really occur together share a board. A desktop's 42% of the time (the owner's rule for
-// anything random here), the others by even shares. MKb<3, its memory, its PCH and the power
+// The kinds of board (owner go, December 25, 2026): each boot picks one (SHARES), so that only
+// parts that really occur together share a board. MKb<3, its memory, its PCH and the power
 // corner are on all of them, by their own rules. A phone's board has room for no more than it
 // always had, and is of no kind.
 //   ports    along the edge (portRow), the first of them first where there is no room for all;
@@ -102,8 +102,18 @@ const KINDS = Object.freeze({
   control: { ports: ['LAN', 'USB'], mixed: true, without: ['BMC', 'GPU', 'DSP', 'CODEC', 'LPT', 'AUDIO', 'F_AUDIO', 'USB3'], headers: [1, 2], pinned: 0.18, fans: 0 },
 });
 export const BOARD_KINDS = Object.freeze(Object.keys(KINDS));
-const DESKTOPS = 0.42;
-const pickKind = () => (random() < DESKTOPS ? 'desktop' : BOARD_KINDS[randInt(1, BOARD_KINDS.length - 1)]);
+// How often each comes up. Every time a control board (owner request, December 26, 2026: "it
+// looks too good"), an exception to the 42% rule. The other kinds still work and are tested, and
+// any of them comes back by giving it a share here; it was desktop 0.42 and the rest evenly.
+const SHARES = Object.freeze({ control: 1 });
+function pickKind() {
+  let roll = random();
+  for (const [kind, share] of Object.entries(SHARES)) {
+    roll -= share;
+    if (roll < 0) return kind;
+  }
+  return 'control';
+}
 // The kind of board a seed gives, for the tests.
 export function kindOf(seed) {
   useSeed(seed);
@@ -255,6 +265,7 @@ export function planBoard(cols, rows, partCount, seed = null, view = null, kind 
     // all come out shut (most upright phones; one on its side nearly always opens).
     const phone = Math.min(view ? view.cols : cols, view ? view.rows : rows) < 50;
     // One without a connector on the edge is passed over too, for a while (PORT_TRIES).
+    const patience = view && view.cols * view.rows < PORT_ROOM ? SMALL_TRIES : PORT_TRIES;
     let kept = null;
     let best = 0;
     for (let attempt = 0; attempt < (phone ? PHONE_TRIES + 2 : LAYOUT_TRIES); attempt += 1) {
@@ -267,7 +278,7 @@ export function planBoard(cols, rows, partCount, seed = null, view = null, kind 
         kept = draft;
         best = hero ? worth : 0;
       }
-      if (best === 3 || (best === 2 && attempt >= PORT_TRIES) || (hero && phone && extras)) break;
+      if (best === 3 || (best === 2 && attempt >= patience) || (hero && phone && extras)) break;
     }
     return kept.next().value;
   } finally {
@@ -764,9 +775,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     // A graphics card's GPU draws more than anything else on any board, so where there is room
     // for them it has twice the phases, sharing the work.
     const many = set.card && seenCols * seenRows >= TWO_COLUMNS;
-    // And as the GPU has its corner already (cardEdge), this may stand anywhere along an edge,
-    // which takes more looking.
-    const [each, along] = set.card ? [60, 1] : [12, 0.2];
+    // And as the GPU has its corner already (cardEdge), or a control board's relays a stretch of
+    // an edge, this may stand anywhere along one, which takes more looking.
+    const [each, along] = set.card ? [60, 1] : kind === 'control' ? [150, 1] : [12, 0.2];
     for (let tries = 0; tries < each * 10; tries += 1) {
       const phases = Math.max(2, (many ? randInt(6, 8) : big ? randInt(3, 4) : 3) - Math.floor(tries / each));
       const size = big && tries < 24 && random() < 0.4 ? 6 : 4; // coil, cells
@@ -821,7 +832,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
       const c0 = middle - Math.floor(cells / 2);
       if (!free(-2, v0, plane, v1, 1)) continue;
       const controlled = free(plane, v0, controller + cells + 1, v1, 1);
-      if (!controlled && big && tries < 36) continue;
+      if (!controlled && big && tries < each * 3) continue;
 
       const back = scale(flow, -1);
       const pinRow = (i) => middle - (phases - 1) + i * 2;
@@ -1409,8 +1420,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   function relayBank() {
     const { wide, pitch, contacts, coil, terminal, body, guard, tell, driver, gate, source } = RELAY;
     const size = RELAY_CHIP;
-    // (A smaller board keeps room for its power corner, which on a short one is hard to fit.)
-    for (const count of seenCols * seenRows >= 15000 ? [4, 3, 2] : seenRows < 70 ? [2] : [3, 2]) {
+    // (A smaller board keeps room for its power corner.)
+    for (const count of seenCols * seenRows >= 15000 ? [4, 3, 2] : seenCols * seenRows >= 10000 ? [3, 2] : [2]) {
       const across = (count - 1) * pitch + wide;
       const c0 = Math.round((across - size) / 2); // v of the chip
       const row = c0 + size + 8; // v of the switches' near edge
@@ -1426,7 +1437,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
             if (box.x1 < seenCols - 3 && box.y1 < seenRows - 3 && spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, 1)) spots.push(at);
           }
           if (!spots.length) continue;
-          const at = spots[randInt(0, spots.length - 1)];
+          // (On a smaller board as near one end of the edge as it can be, to leave the rest whole.)
+          const at = spots[seenCols * seenRows >= 15000 ? randInt(0, spots.length - 1) : random() < 0.5 ? 0 : spots.length - 1];
           const into = top ? [0, 1] : [1, 0];
           const back = scale(into, -1);
           const chip = makeChip(...Object.values(boxOf([at(u1 + 1, c0), at(u1 + 1 + size, c0 + size)])).slice(0, 2), size, size, true);
@@ -3050,6 +3062,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   }
   // The same for a port's chip that got nowhere: from it, or from what it is wired to.
   for (const { reached } of portsCutOff({ chips: parts, traces })) [...reached].some((part) => joins(part) && inland(part, 10, reached));
+  const relayed = parts.some((part) => part.type === 'relay');
+  const cornered = parts.some((part) => part.label === CONTROLLER) && parts.filter((part) => part.type === 'fet').length > 2;
+  const small = seenCols * seenRows < PORT_ROOM;
   yield {
     hero: Boolean(cpu && cpu.hero),
     // Every computer's and tablet's board should have a connector on its edge. (A big power
@@ -3057,14 +3072,17 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     // narrow window: one seldom fits there, and every layout tried costs time. The same goes
     // for a regulator, and for what makes it the kind of board it is. A full-size one but a
     // router's has its drive as well.
-    ports: seenCols * seenRows < PORT_ROOM || (parts.some((part) => part.kind === 'port') && parts.some((part) => part.type === 'reg')
+    ports: small ? kind !== 'control' || (relayed && (cornered || seenCols < 75)) : (parts.some((part) => part.kind === 'port') && parts.some((part) => part.type === 'reg')
       && (!radio || frames.length > 0) && (kind !== 'server' || (parts.some((part) => part.label === 'BMC') && (!roomy || parts.some((part) => part.label === 'FLASH'))))
       && (!set.card || seenCols < CARD_COLS || parts.some((part) => part.type === 'edge'))
-      && (kind !== 'control' || (parts.some((part) => part.type === 'relay') && parts.some((part) => part.label === CONTROLLER)))
+      && (kind !== 'control' || relayed)
       && (!roomy || kind === 'router' || (set.card && seenCols < CARD_COLS) || parts.some((part) => part.type === 'm2'))),
     // (The power corner goes in first on every other kind, so it only ever comes out short, or
-    // not at all, on a card. On a control board it may have to do with two phases.)
-    powered: kind === 'control' ? parts.some((part) => part.type === 'fet') : !set.card || (parts.some((part) => part.label === CONTROLLER) && parts.filter((part) => part.type === 'fet').length > 2),
+    // not at all, on a card or beside a control board's relays. A small window seldom has room
+    // for both, so there the relays come first, being what makes it that board, and the corner is
+    // only looked for, a while, and in a narrow one not even that: `ports`. After PORT_TRIES, or
+    // in one narrower than the relays are deep, there is no use in waiting for either.)
+    powered: kind === 'control' && small ? relayed || cramped || seenCols < 60 : (kind !== 'control' && !set.card) || cornered,
     open: shutIn({ chips: parts, traces }).length === 0 && portsCutOff({ chips: parts, traces }).length === 0,
   };
   finish(parts.slice());

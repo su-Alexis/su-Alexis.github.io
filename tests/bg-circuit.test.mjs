@@ -239,9 +239,9 @@ test('the quiet lines wait for room rather than skip a turn, and skip lines out 
     for (const pulse of ambient.pulses) lit.add(pulse.trace);
     assert.ok(ambient.pulses.filter((p) => !p.feed && !p.power).length <= Math.max(4, Math.max(...quiet.map((q) => q.bus.length))));
   }
-  // (A phase of the power corner runs its whole row when any of it is in view, and so does
-  // a voltage regulator.)
-  const row = (trace) => (['phase', 'regulator'].flatMap((key) => (trace[key] === undefined ? [] : quiet.filter((t) => t[key] === trace[key]))));
+  // (A phase of the power corner runs its whole row when any of it is in view, and so do a
+  // voltage regulator and a control board's relay.)
+  const row = (trace) => (['phase', 'regulator', 'relay'].flatMap((key) => (trace[key] === undefined ? [] : quiet.filter((t) => t[key] === trace[key]))));
   for (const trace of lit) assert.ok([trace, ...trace.bus, ...row(trace)].some((t) => shown.has(t)), 'only bundles in view');
   assert.ok(lit.size > 0);
 });
@@ -1793,21 +1793,17 @@ test('each computer\'s board has one name plate, always in the bottom left, new 
 
 // ---------- Kinds of board ----------
 
-// Stage 9 (owner go, December 25, 2026): each boot is one kind of board, a desktop's 42% of
-// the time, with only the parts that belong together on one.
+// Stage 9 (owner go, December 25, 2026): each boot is one kind of board, with only the parts that
+// belong together on one.
 const ofKind = (kind) => [...desktops, ...edgeBoards].filter((board) => board.kind === kind);
 
-test('a board is a desktop\'s 42% of the time, else one of the others, all as often, whatever the window', () => {
-  const counts = {};
-  const boots = 6000;
-  for (let i = 0; i < boots; i += 1) {
-    const kind = kindOf(Math.floor(Math.random() * 0xffffffff));
-    counts[kind] = (counts[kind] || 0) + 1;
-  }
-  assert.deepEqual(Object.keys(counts).sort(), [...BOARD_KINDS].sort());
-  for (const kind of BOARD_KINDS) {
-    const wanted = kind === 'desktop' ? 0.42 : 0.58 / (BOARD_KINDS.length - 1);
-    assert.ok(Math.abs(counts[kind] / boots - wanted) < 0.03, `${kind}: ${((100 * counts[kind]) / boots).toFixed(1)}%`);
+// (Owner request, December 26, 2026: a control board every time, not one boot in nine. The other
+// kinds are kept, and tested here by name.)
+test('every boot is a control board, whatever the window, and the other kinds can still be made', () => {
+  for (let i = 0; i < 2000; i += 1) assert.equal(kindOf(Math.floor(Math.random() * 0xffffffff)), 'control');
+  for (const kind of BOARD_KINDS) assert.equal(planBoard(192, 95, 20, 5, { cols: 192, rows: 95 }, kind).kind, kind);
+  for (const [cols, rows] of [[192, 95], [96, 95], [137, 63], [82, 111]]) {
+    for (let seed = 1; seed <= 4; seed += 1) assert.ok(typed(planBoard(cols, rows, 20, seed, { cols, rows }), 'relay').length >= 2, `relays on it, ${cols}x${rows}, seed ${seed}`);
   }
   for (const [cols, rows] of [[192, 95], [118, 75]]) assert.equal(planBoard(cols, rows, 20, 77, { cols, rows }).kind, kindOf(77));
   assert.equal(planBoard(39, 80, 5, 77, { cols: 39, rows: 66 }).kind, null, 'a phone\'s has no room to be one');
