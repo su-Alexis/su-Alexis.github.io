@@ -426,7 +426,7 @@ test('MKb<3 is no closed loop: the parts on its left and top reach the rest of t
 // boards follow (seven were reviewed for it). Boards for a desktop's screen, several boots'
 // worth: each kind of board in turn (stage 9, further down).
 const inTurn = (i) => BOARD_KINDS[i % BOARD_KINDS.length];
-const desktops = Array.from({ length: 12 }, (_, i) => planBoard(192, 108, 28, i + 1, { cols: 192, rows: 95 }, inTurn(i)));
+const desktops = Array.from({ length: 15 }, (_, i) => planBoard(192, 108, 28, i + 1, { cols: 192, rows: 95 }, inTurn(i)));
 const typed = (board, type) => board.chips.filter((part) => part.type === type);
 // What a small part's two sides are wired to: [near side, far side].
 const wiresOf = (board, part) => part.sides.map((side) => board.traces.filter((t) => side.pins.some((pin) => same(pin, t.points[0]) || (t.end && same(pin, t.points[t.points.length - 1])))));
@@ -852,8 +852,8 @@ test('current fills a copper area from edge to edge, on its way through and nowh
       for (const line of area.lines) {
         const { reach, bands, steady } = currentThrough(area, line, board.chips);
         // Rough on the way in, smooth once it has been through a coil.
-        // (What comes in by the main plug is smooth already.)
-        assert.equal(steady, ['coil', 'can', 'atx'].includes(line.chip.type), 'steady past the coil, and only there');
+        // (What comes in by the main plug, or a card's contacts, is smooth already.)
+        assert.equal(steady, ['coil', 'can', 'atx', 'edge'].includes(line.chip.type), 'steady past the coil, and only there');
         const length = line.points.slice(1).reduce((n, [x, y], i) => n + Math.hypot(x - line.points[i][0], y - line.points[i][1]) * 10, 0);
         const when = new Map(); // each lit spot (2 px) -> when the current gets there
         bands.forEach((shades, k) => shades.flat().forEach(([x, y, w, h]) => {
@@ -982,7 +982,7 @@ test('a phone gets a small power corner where it fits, never in MKb<3\'s way', (
 // Stage 3 (owner request, December 24, 2026): USB, HDMI and Ethernet on the board's edge,
 // each with what a real one has behind it, and the PCH's BIOS chip, coin cell and reset
 // button. Their data lines run in pairs since stage 7 (the same day), one trace to a pair.
-const PORT_CHIP = { usb: ['D', 'HUB'], hdmi: ['D', 'GPU'], lan: ['T', 'NIC'] };
+const PORT_CHIP = { usb: ['D', 'HUB'], hdmi: ['D', 'GPU'], lan: ['T', 'NIC'], dp: ['D', 'GPU'] };
 const WINDOWS = [[192, 95], [137, 63], [154, 73], [82, 111], [118, 75]];
 const edgeBoards = WINDOWS.flatMap(([cols, rows], w) => Array.from({ length: 6 }, (_, i) => ({ cols, rows, where: `${cols}x${rows}, seed ${i + 1}`, ...planBoard(cols, rows + 13, 20, i + 1, { cols, rows }, inTurn(i + w)) })));
 // Tall, narrow windows on a big screen, where MKb<3 leaves the least room for the rest.
@@ -996,7 +996,7 @@ function portSteps(board, port) {
   const steps = [];
   for (let part = port; part && (part === port || part.through);) {
     const from = part;
-    const bus = board.traces.filter((t) => t.chip === from && t.end && (t.end.through || t.end.port === port));
+    const bus = board.traces.filter((t) => t.chip === from && t.end && (t.end.through || t.end.port === port || t.end.vram)); // (a card's GPU runs all of its ports)
     if (!bus.length) break;
     steps.push(bus);
     part = bus[0].end;
@@ -1048,15 +1048,15 @@ test('connectors sit in a row on the edge, each wired through the part behind it
     }
   }
   assert.equal(edges.size, 2, 'on the left on some boots, along the top on others');
-  for (const [type, without] of [['usb', 'router'], ['hdmi', 'router server'], ['lan', 'laptop']]) {
+  for (const [type, without] of [['usb', 'router graphics'], ['hdmi', 'router server'], ['lan', 'laptop graphics'], ['dp', 'desktop laptop server router']]) {
     const able = edgeBoards.filter(({ kind }) => !without.includes(kind)).length;
     assert.ok(seen.get(type) >= able * 0.7, `${type} on most that have it (${seen.get(type)} of ${able})`);
   }
 });
 
-// Stage 7 (owner request, December 24, 2026): fast links run in pairs, and only HDMI's go
-// through coupling capacitors, on the side of the chip that sends the picture.
-test('a port\'s lines are pairs, well apart from each other, and HDMI\'s go through capacitors', () => {
+// Stage 7 (owner request, December 24, 2026): fast links run in pairs, and only those for a
+// screen go through coupling capacitors, on the side of the chip that sends the picture.
+test('a port\'s lines are pairs, well apart from each other, and a screen\'s go through capacitors', () => {
   let rows = 0;
   for (const board of edgeBoards) {
     const { where } = board;
@@ -1082,10 +1082,10 @@ test('a port\'s lines are pairs, well apart from each other, and HDMI\'s go thro
       assert.equal(caps.count, bus.length * 2, 'one on each line of every pair');
       assert.ok(Math.max(...onward.map(reach)) < Math.min(...bus.map(reach)) + 1, `nearer to it than to the port, ${where}`);
     }
-    const hdmi = board.chips.filter((part) => part.type === 'hdmi').length;
-    assert.equal(portRows(board).length, hdmi, `one row for HDMI and none for the rest, ${where}`);
+    const screens = board.chips.filter((part) => ['hdmi', 'dp'].includes(part.type)).length;
+    assert.equal(portRows(board).length, screens, `one row for each screen and none for the rest, ${where}`);
   }
-  assert.ok(rows >= edgeBoards.filter(({ kind }) => ['desktop', 'laptop'].includes(kind)).length * 0.7, `on most boards with a screen (${rows})`);
+  assert.ok(rows >= edgeBoards.filter(({ kind }) => ['desktop', 'laptop', 'graphics'].includes(kind)).length * 0.7, `on most boards with a screen (${rows})`);
   // USB's own supply comes in on one side of its pairs and goes back to ground on the other.
   for (const board of edgeBoards) {
     for (const port of typed(board, 'usb')) {
@@ -1104,6 +1104,7 @@ test('a port\'s lines are pairs, well apart from each other, and HDMI\'s go thro
 const roomyBoards = edgeBoards.filter((board) => board.cols === 192);
 const long = (part) => (part.x1 - part.x0 > part.y1 - part.y0 ? 0 : 1); // along x or along y
 const farEnd = (t) => t.points[t.points.length - 1];
+const scaleBy = ([x, y], k) => [x * k, y * k];
 
 test('a card slot has pairs of its own out to it and back, the ones out through capacitors by the chip', () => {
   const seen = {};
@@ -1117,6 +1118,15 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
       const into = board.traces.filter((t) => t.end === slot);
       // (An M.2 slot's go on to the drive in it: the next test.)
       assert.ok(board.traces.every((t) => t.chip !== slot || onCard(t)) && into.every((t) => t.pair), `paired lines and nothing else, ${where}`);
+      // A graphics card's own drive is on lanes of the slot the card goes in: straight from its
+      // contacts, and what the other board sends has been through capacitors there already.
+      if (board.kind === 'graphics') {
+        const [edge] = typed(board, 'edge');
+        assert.ok(into.length === 4 && into.every((t) => t.chip === edge), `from the contacts, ${where}`);
+        assert.deepEqual([slot, edge].map((to) => into.filter((t) => t.toward === to).length), [2, 2], `half each way, ${where}`);
+        assert.equal(new Set(into.map((t) => t.tone)).size, 1, `one colour, ${where}`);
+        continue;
+      }
       const rows = [...new Set(into.map((t) => t.chip).filter((part) => part.type === 'coupling'))];
       const back = into.filter((t) => t.chip.type !== 'coupling');
       assert.equal(rows.length, 1, `one row of capacitors, ${where}`);
@@ -1147,7 +1157,8 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
   }
   assert.deepEqual(Object.keys(seen).sort(), ['M.2', 'PCIE X1', 'PCIE X16', 'PCIE X4'], JSON.stringify(seen));
   // Owner request, December 25, 2026: a desktop's board had come up without a drive. (Not
-  // asked of a smaller one, which cannot always lay one flat.)
+  // asked of a smaller one, which cannot always lay one flat.) A graphics card has one as well
+  // since the owner missed it there too, the same day.
   for (const board of roomyBoards) assert.equal(board.chips.some((part) => part.type === 'm2'), board.kind !== 'router', `a drive on every full-size board but a router's, ${board.where}`);
 });
 
@@ -1199,7 +1210,7 @@ test('a slot\'s data goes out on its own pairs and comes back on the others', ()
     for (let t = 0; t < 40 * 20; t += 1) traffic.tick(0.05);
     for (const { from, to, cause } of traffic.log) {
       if (to.type === 'pcie' || to.type === 'm2') {
-        assert.equal(from.type, 'coupling', 'through the capacitors by whichever end sends it');
+        assert.equal(from.type, board.kind === 'graphics' && !from.onCard ? 'edge' : 'coupling', 'through the capacitors by whichever end sends it');
         moved.out += 1;
       }
       if (from.type === 'pcie') {
@@ -1334,7 +1345,8 @@ test('a chip with memory of its own has it on lines folded to exactly the same l
   for (const board of [...desktops, ...edgeBoards]) {
     const hosts = board.chips.filter((part) => part.memory);
     assert.ok(hosts.length <= 1);
-    if (desktops.includes(board)) assert.equal(hosts.length, 1, 'on every desktop');
+    // (A graphics card's GPU has its own kind: further down.)
+    if (desktops.includes(board)) assert.equal(hosts.length, board.kind === 'graphics' ? 0 : 1, 'on every desktop');
     for (const host of hosts) {
       assert.ok(!host.hero && host.kind === 'qfp');
       const { memory } = host;
@@ -1472,6 +1484,7 @@ test('the PCH has its BIOS chip and coin cell, and a reset button stands by an e
     assert.equal(nets.length, 4, `its four lines, ${where}`);
     assert.ok(nets.every((t) => t.chip === pch && reach(t) <= 14), `straight to the PCH, close by, ${where}`);
     const cell = named(board, 'CR2032');
+    if (board.kind === 'graphics') assert.ok(!cell && !named(board, 'RST'), `the board a card plugs into has those, ${where}`);
     if (cell) {
       cells += 1;
       const [[plus], [minus]] = wiresOf(board, cell);
@@ -1487,8 +1500,9 @@ test('the PCH has its BIOS chip and coin cell, and a reset button stands by an e
       assert.ok(Math.min(button.x0, button.y0, board.cols - button.x1) <= 7, `within reach of a finger, ${where}`);
     }
   }
-  assert.ok(cells >= edgeBoards.length * 0.75, `a coin cell on most (${cells} of ${edgeBoards.length})`);
-  assert.ok(buttons >= edgeBoards.length * 0.7, `a reset button on most (${buttons} of ${edgeBoards.length})`);
+  const able = edgeBoards.filter(({ kind }) => kind !== 'graphics').length;
+  assert.ok(cells >= able * 0.75, `a coin cell on most (${cells} of ${able})`);
+  assert.ok(buttons >= able * 0.7, `a reset button on most (${buttons} of ${able})`);
 });
 
 test('the coin cell only ever feeds its chip, and the reset line only runs in', () => {
@@ -1559,7 +1573,7 @@ const spotsOn = (trace) => (trace.path || trace.points).slice(1).flatMap(([x, y]
 
 test('every part has a number of its own, by kind, counted in reading order', () => {
   const LETTER = {
-    res: 'R', shunt: 'R', cap: 'C', coupling: 'C', can: 'C', bulk: 'C', led: 'D', guard: 'D', diode: 'D', crystal: 'Y', coil: 'L', bead: 'FB', fuse: 'F', fet: 'Q', reg: 'U', plug: 'J', cell: 'BT', button: 'SW', magnetics: 'T', atx: 'J', fan: 'J', match: 'L', digits: 'DS', antenna: 'ANT',
+    res: 'R', shunt: 'R', cap: 'C', coupling: 'C', can: 'C', bulk: 'C', led: 'D', guard: 'D', diode: 'D', crystal: 'Y', coil: 'L', bead: 'FB', fuse: 'F', fet: 'Q', reg: 'U', plug: 'J', cell: 'BT', button: 'SW', magnetics: 'T', atx: 'J', fan: 'J', match: 'L', digits: 'DS', antenna: 'ANT', vram: 'U',
   };
   for (const board of printed) {
     const chips = board.chips.filter((part) => !part.onCard);
@@ -1579,6 +1593,26 @@ test('every part has a number of its own, by kind, counted in reading order', ()
       if (part.lastRef) assert.equal(part.lastRef, `${letter}${last[letter]}`);
       if (part.numbered) assert.equal(part.label, part.ref, 'the number on it is the same one');
     }
+  }
+});
+
+test('nothing printed is cut off by the window, on any side', () => {
+  // (`desktops` were all made for a window of 192 by 95.)
+  for (const board of [...edgeBoards, ...desktops.map((one) => ({ cols: 192, rows: 95, where: 'desktop', ...one }))]) {
+    const [right, bottom] = [board.cols, board.rows].map((n) => n * PX);
+    for (const text of board.print.texts) {
+      const box = textBox(text);
+      assert.ok(box.x0 >= 2 && box.y0 >= 2, `${text.text} at the top or left`);
+      assert.ok(box.x1 < right || box.x0 >= right, `${text.text} at the right, ${board.where}`);
+      assert.ok(box.y1 < bottom || box.y0 >= bottom, `${text.text} at the bottom, ${board.where}`);
+    }
+  }
+  // The same in a window smaller than the screen, whose board runs on past it.
+  for (let seed = 1; seed <= 6; seed += 1) {
+    const { texts } = planBoard(192, 108, 28, seed, { cols: 140, rows: 80 }).print;
+    const boxes = texts.map(textBox);
+    assert.ok(boxes.every((box) => (box.x1 < 1400 || box.x0 >= 1400) && (box.y1 < 800 || box.y0 >= 800)), `seed ${seed}`);
+    assert.ok(boxes.some((box) => box.x0 >= 1400), 'and print there too, for when it grows');
   }
 });
 
@@ -1759,7 +1793,7 @@ test('each computer\'s board has one name plate, always in the bottom left, new 
 // the time, with only the parts that belong together on one.
 const ofKind = (kind) => [...desktops, ...edgeBoards].filter((board) => board.kind === kind);
 
-test('a board is a desktop\'s 42% of the time, else a laptop\'s, a server\'s or a router\'s, whatever the window', () => {
+test('a board is a desktop\'s 42% of the time, else one of the others, all as often, whatever the window', () => {
   const counts = {};
   const boots = 6000;
   for (let i = 0; i < boots; i += 1) {
@@ -1768,7 +1802,7 @@ test('a board is a desktop\'s 42% of the time, else a laptop\'s, a server\'s or 
   }
   assert.deepEqual(Object.keys(counts).sort(), [...BOARD_KINDS].sort());
   for (const kind of BOARD_KINDS) {
-    const wanted = kind === 'desktop' ? 0.42 : 0.58 / 3;
+    const wanted = kind === 'desktop' ? 0.42 : 0.58 / (BOARD_KINDS.length - 1);
     assert.ok(Math.abs(counts[kind] / boots - wanted) < 0.03, `${kind}: ${((100 * counts[kind]) / boots).toFixed(1)}%`);
   }
   for (const [cols, rows] of [[192, 95], [118, 75]]) assert.equal(planBoard(cols, rows, 20, 77, { cols, rows }).kind, kindOf(77));
@@ -1778,19 +1812,20 @@ test('a board is a desktop\'s 42% of the time, else a laptop\'s, a server\'s or 
 test('each kind of board has only the parts that belong on it', () => {
   const has = (board, what) => board.chips.some((part) => [part.kind, part.type, part.label].includes(what));
   const never = {
-    desktop: ['antenna', 'coax', 'ribbon', 'BMC', 'SWITCH', 'RADIO'],
-    laptop: ['pcie', 'sata', 'atx', 'header', 'lan', 'antenna', 'digits', 'BMC', 'SWITCH', 'NIC'],
-    server: ['hdmi', 'antenna', 'coax', 'ribbon', 'digits', 'SWITCH', 'RADIO', 'GPU', 'CODEC'],
-    router: ['usb', 'hdmi', 'slot', 'sata', 'atx', 'fan', 'coax', 'ribbon', 'digits', 'BMC', 'GPU', 'CODEC'],
+    desktop: ['antenna', 'coax', 'ribbon', 'BMC', 'SWITCH', 'RADIO', 'edge', 'dp', 'vram'],
+    laptop: ['pcie', 'sata', 'atx', 'header', 'lan', 'antenna', 'digits', 'BMC', 'SWITCH', 'NIC', 'edge', 'dp', 'vram'],
+    server: ['hdmi', 'antenna', 'coax', 'ribbon', 'digits', 'SWITCH', 'RADIO', 'GPU', 'CODEC', 'edge', 'dp', 'vram'],
+    router: ['usb', 'hdmi', 'slot', 'sata', 'atx', 'fan', 'coax', 'ribbon', 'digits', 'BMC', 'GPU', 'CODEC', 'dp', 'vram'],
+    graphics: ['usb', 'lan', 'pcie', 'sata', 'atx', 'antenna', 'coax', 'ribbon', 'digits', 'cell', 'button', 'BMC', 'SIO', 'SoC', 'SWITCH', 'NIC', 'RADIO', 'CODEC', 'PHY', 'HUB', 'CPU_FAN'],
   };
-  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'] };
+  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'], graphics: ['hdmi', 'dp', 'edge', 'vram', 'GPU', 'fan', 'm2'] };
   for (const board of [...desktops, ...edgeBoards, ...narrowBoards]) for (const what of never[board.kind]) assert.ok(!has(board, what), `no ${what} on a ${board.kind}'s`);
-  for (const [kind, odd] of [['server', /AUDIO|LPT/], ['router', /AUDIO|LPT|FPANEL|USB/]]) {
+  for (const [kind, odd] of [['server', /AUDIO|LPT/], ['router', /AUDIO|LPT|FPANEL|USB/], ['graphics', /AUDIO|LPT|FPANEL|USB|COM/]]) {
     for (const board of ofKind(kind)) for (const { text } of board.print.texts.filter((one) => /^J\d+ /.test(one.text))) assert.doesNotMatch(text, odd, `on a ${kind}'s`);
   }
   // All of its own on a full-size one; on a laptop's screen there may not be room for the lot.
   for (const board of [...desktops, ...roomyBoards]) for (const what of always[board.kind]) assert.ok(has(board, what), `${what} on a ${board.kind}'s, ${board.where || 'desktop'}`);
-  for (const [kind, what] of [['laptop', 'RADIO'], ['router', 'RADIO'], ['server', 'BMC']]) {
+  for (const [kind, what] of [['laptop', 'RADIO'], ['router', 'RADIO'], ['server', 'BMC'], ['graphics', 'edge']]) {
     const list = ofKind(kind);
     assert.ok(list.length >= 8 && list.filter((board) => has(board, what)).length >= list.length * 0.8, `${what} on nearly every ${kind}'s`);
   }
@@ -1966,6 +2001,130 @@ test('a desktop\'s display counts through the boot codes as word of each comes i
 // The rare failures (December 24, 2026): a sweep of many boards on 15 screens found MKb<3
 // wired to passers-by on its left and top, buses that stopped short of the edge, a memory
 // column walled in on narrow windows, and 360 px phones with no MKb<3 at all.
+// Stage 10 (owner go for the next stage, December 25, 2026): a graphics card, the one kind of
+// board that plugs into another.
+const cardBoards = () => ofKind('graphics').filter((board) => typed(board, 'edge').length);
+
+test('a graphics card has its gold contacts along one real edge and its ports along the other', () => {
+  const tops = new Set();
+  let cards = 0;
+  for (const board of cardBoards()) {
+    cards += 1;
+    const [edge] = typed(board, 'edge');
+    const gpu = named(board, 'GPU');
+    const { out } = edge.sides[0];
+    tops.add(out[1]);
+    assert.equal(out[1] ? edge.y0 : edge.x0, 0, 'flush with it');
+    const ports = board.chips.filter((part) => part.kind === 'port');
+    assert.ok(ports.length >= 2 && ports.every((port) => (out[1] ? port.x0 : port.y0) === 0 && port.sides[0].out[0] === out[1]), 'the ports on the other');
+    // Its pairs run straight to the GPU, half of them each way, the ones the GPU sends
+    // through capacitors by it.
+    const got = linesFrom(board, gpu, edge);
+    const caps = typed(board, 'coupling').find((row) => linesFrom(board, row, edge).length);
+    const sent = linesFrom(board, caps, edge);
+    assert.ok(got.length === 2 && sent.length === 2 && linesFrom(board, gpu, caps).length === 2);
+    assert.ok([...got, ...sent].every((t) => t.pair && t.points.length === 2), 'straight');
+    assert.ok(got.every((t) => t.toward === gpu) && sent.every((t) => t.toward === edge), 'each only ever one way');
+    assert.ok(Math.max(...linesFrom(board, gpu, caps).map(reach)) < Math.min(...sent.map(reach)) + 1, 'nearer to the GPU, which sends');
+    // The supply comes in by the short part, before the notch, onto copper of its own.
+    const [supply] = board.traces.filter((t) => t.chip === edge && !t.end);
+    assert.ok(supply.via && supply.tone === 'gold' && supply.signal === 'power');
+    assert.ok(board.areas.some((area) => area.lines.length === 1 && area.lines[0] === supply && area.vias.length > 8), 'with vias down to its plane');
+    // That copper starts where the first three contacts end, the only 12 V ones on a real
+    // card, and touches no other (Alexis, December 25, 2026: it used to lie over all of them).
+    const feed = board.areas.find((area) => area.lines[0] === supply);
+    const before = Math.sign(out[1] ? edge.x0 + edge.x1 - edge.notch[0] * 2 : edge.y0 + edge.y1 - edge.notch[1] * 2);
+    const spot = (u, v) => (out[1] ? [edge.notch[0] + u * before, edge.y1 + v] : [edge.x1 + v, edge.notch[1] + u * before]);
+    for (let k = 0; k < 11; k += 1) {
+      const covered = (v) => feed.shapes.some((shape) => within(shape, spot((7.5 + 5 * k) / PX, v)));
+      assert.ok(!covered(0.5) && !covered(0.95), `not over contact ${k + 1}`);
+      assert.equal(covered(1.05), k < 3, `contact ${k + 1}, ${board.where}`);
+      assert.ok(k < 3 || !covered(2), `well clear of contact ${k + 1}`);
+    }
+    const along = ([x, y]) => Math.abs(out[1] ? x - edge.notch[0] : y - edge.notch[1]) * PX;
+    assert.ok(along(supply.points[0]) < edge.key && [...got, ...sent].every((t) => along(farEnd(t)) > edge.key), 'the notch between');
+    assert.ok(board.print.texts.some(({ text }) => text === '12V'));
+    // Nothing runs through the contacts or past their ends, and there is no copper by them.
+    const pour = new Set(board.pours.map((point) => `${point}`));
+    for (let x = edge.x0 - 1; x <= edge.x1 + 1; x += 1) for (let y = edge.y0 - 1; y <= edge.y1 + 1; y += 1) assert.ok(!pour.has(`${[x, y]}`), 'bare board');
+    // Its drive, on a full-size one, has the lanes at the far end, which the GPU leaves free,
+    // but not the short contact there: that only says there is a card in.
+    const [slot] = typed(board, 'm2');
+    assert.equal(Boolean(slot), gpu.vram.length === 4, `a drive on a big one, ${board.where}`);
+    const stored = slot ? linesFrom(board, edge, slot) : [];
+    const length = Math.max(edge.x1 - edge.x0, edge.y1 - edge.y0) * PX;
+    for (const t of stored) assert.ok(along(t.points[0]) > length / 2 && along(t.points[0]) <= length - 2 * PX, 'the last of the contacts but the short one');
+    const mine = new Set([supply, ...got, ...sent, ...stored]);
+    for (const trace of board.traces.filter((t) => !mine.has(t))) {
+      for (const [x, y] of spreadOut(trace)) assert.ok(x < edge.x0 || y < edge.y0 || x > edge.x1 + out[0] || y > edge.y1 + out[1], `${trace.chip.ref} keeps out of it`);
+    }
+  }
+  assert.ok(cards >= 7 && tops.size === 2, `${cards} of them, either way round`);
+});
+
+test('a graphics card\'s GPU has identical memory on two sides, all as far from it, and is well short of MKb<3', () => {
+  const counts = new Set();
+  for (const board of cardBoards()) {
+    const gpu = named(board, 'GPU');
+    const hero = board.chips.find((part) => part.hero);
+    assert.ok((gpu.x1 - gpu.x0) * 1.4 <= hero.x1 - hero.x0, 'MKb<3 is the big one');
+    const { vram } = gpu;
+    assert.deepEqual(new Set(typed(board, 'vram')), new Set(vram));
+    counts.add(vram.length);
+    const ways = vram.map((chip) => chip.sides[0].out);
+    assert.equal(new Set(ways.map(String)).size, 2, 'on two sides');
+    const lines = vram.map((chip) => board.traces.filter((t) => t.end === chip || t.chip === chip));
+    for (const bus of lines) assert.ok(bus.length === 5 && bus.every((t) => t.chip === gpu && t.points.length === 2), 'five lines each, straight to it and nowhere else');
+    assert.equal(new Set(lines.flat().map(reach)).size, 1, 'every one of them as long');
+    assert.equal(new Set(lines.flat().map((t) => t.tone)).size, 1, 'and one colour');
+    assert.equal(new Set(vram.map((chip) => `${chip.x1 - chip.x0}x${chip.y1 - chip.y0}`)).size, 1);
+    // Capacitors between the chips on a full-size one.
+    if (vram.length === 4) {
+      for (const way of new Set(ways.map(String))) {
+        const side = gpu.sides.find((one) => `${scaleBy(one.out, -1)}` === way);
+        const caps = board.traces.filter((t) => t.chip === gpu && t.end && t.end.type === 'cap' && side.pins.some((pin) => same(pin, t.points[0])));
+        assert.ok(caps.length >= 2, 'between them');
+      }
+    }
+  }
+  assert.deepEqual([...counts].sort(), [2, 4], 'four on a big one, two on a small one');
+});
+
+test('a graphics card\'s GPU works its memory hard, but MKb<3 is still the busiest chip by far', () => {
+  const board = cardBoards().find((one) => named(one, 'GPU').vram.length === 4);
+  const [traffic, ambient] = [makeTraffic(linksOf(board), { target: 16 }), makeAmbient(quietOf(board), { cap: 110 })];
+  const seen = new Set();
+  const work = new Map(); // pulses to or from each chip
+  for (let t = 0; t < 40 * 30; t += 1) {
+    traffic.tick(1 / 30);
+    ambient.tick(1 / 30);
+    for (const pulse of [...traffic.pulses, ...ambient.pulses]) {
+      if (seen.has(pulse)) continue;
+      seen.add(pulse);
+      for (const part of [pulse.trace.chip, pulse.trace.end]) work.set(part, (work.get(part) || 0) + 1);
+    }
+  }
+  const of = (part) => work.get(part) || 0;
+  const [hero, gpu] = [board.chips.find((part) => part.hero), named(board, 'GPU')];
+  assert.ok(gpu.vram.every((chip) => of(chip) >= 10), `all of its memory is used (${gpu.vram.map(of)})`);
+  assert.ok(of(hero) > of(gpu) * 3, `${of(hero)} against ${of(gpu)}`);
+});
+
+test('a graphics card has six to eight phases where there is room, each with a line from the controller', () => {
+  const seen = new Set();
+  for (const [cols, rows] of [[256, 131], [308, 164]]) {
+    for (let seed = 1; seed <= 6; seed += 1) {
+      const board = planBoard(cols, rows, 40, seed, { cols, rows }, 'graphics');
+      const { fets, coils, cans, controller } = powerOf(board);
+      seen.add(fets.length);
+      assert.ok(fets.length >= 6 && fets.length <= 8 && coils.length === fets.length && cans.length === fets.length, `${fets.length}, ${cols}x${rows}, seed ${seed}`);
+      for (const fet of fets) assert.equal(linesFrom(board, controller, fet).length, 1);
+      assert.ok(typed(board, 'edge').length === 1 && heartIsOpen(board));
+    }
+  }
+  assert.ok(seen.size >= 2, 'not always as many');
+});
+
 test('MKb<3\'s left and top go to its own memory and PCH only, and its other buses leave the window', () => {
   // The last seeds on two of them had a right-side line leave by the top of the board.
   for (const [cols, rows, ...more] of [[192, 95, 3, 201], [137, 63, 90, 93, 272], [82, 111], [64, 95]]) {
