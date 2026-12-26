@@ -621,11 +621,44 @@ function drawContacts(b, part) {
   });
 }
 
+// An audio jack from above (audioCorner in circuit-layout.js): a plastic box with the round
+// collar a plug goes in by at the board's edge, the hole on through it dashed, as it is out of
+// sight, and the two springs that touch the plug, left and right.
+function drawJack(b, part) {
+  b.fillStyle = `rgba(${INK.path}, 0.75)`;
+  drawPads(b, part, part.sides[0]);
+  facing(b, part, (long, deep) => {
+    const [middle, collar] = [long / 2, 13];
+    b.lineWidth = 1.2;
+    b.strokeStyle = `rgba(${INK.path}, 0.8)`;
+    b.fillStyle = `rgba(${INK.pour}, 1)`;
+    b.fillRect(middle - 16, 0, 32, collar);
+    b.strokeRect(middle - 16, 0, 32, collar);
+    b.fillStyle = `rgba(${INK.board}, 1)`;
+    b.fillRect(0, collar, long, deep - collar);
+    b.strokeRect(0, collar, long, deep - collar);
+    b.strokeStyle = `rgba(${INK.path}, 0.45)`;
+    b.setLineDash([3, 3]);
+    b.beginPath();
+    for (const x of [middle - 9, middle + 9]) {
+      b.moveTo(x, 0);
+      b.lineTo(x, deep - 21);
+    }
+    b.stroke();
+    b.setLineDash([]);
+    b.fillStyle = `rgba(${INK.gold}, 0.6)`;
+    for (const x of [middle - 20, middle + 20]) b.fillRect(x - 1.5, collar + 6, 3, deep - collar - 14);
+  });
+  b.fillStyle = `rgba(${INK.path}, 1)`;
+  const [dx, dy] = part.sides[0].out;
+  b.fillText(part.label, ((part.x0 + part.x1) / 2) * CELL + dx * 18, ((part.y0 + part.y1) / 2) * CELL + dy * 18);
+}
+
 // The slots cards plug into and the disks' sockets (expansion and sataPorts in
 // circuit-layout.js), from above.
 function drawSlot(b, part) {
-  if (part.type === 'edge') {
-    drawContacts(b, part);
+  if (part.type === 'edge' || part.type === 'jack') {
+    (part.type === 'edge' ? drawContacts : drawJack)(b, part);
     return;
   }
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
@@ -794,7 +827,7 @@ function drawCell(b, part, [x, y, w, h]) {
   b.fillText(part.label, cx, cy + 2);
 }
 
-// The reset button: a metal frame on its legs, with the round plunger in the middle.
+// The reset and power buttons: a metal frame on its legs, with the round plunger in the middle.
 function drawButton(b, part, [x, y, w, h]) {
   const [ox] = part.sides[0].out;
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
@@ -1011,6 +1044,37 @@ function drawPlate(b, plate) {
     if (i % 2 === 0 && at + bar <= x + PLATE.cols * CELL - 13) b.fillRect(at, y + 32, bar, 7);
     at += bar + 0.5;
   });
+}
+
+// The big round capacitors behind an audio jack, one on each line (audioCorner): cans like the
+// power corner's (drawPower) but slimmer, the stripe on the side toward the jack. `rounds`:
+// the middle of each, px.
+const ROUND = 13; // px, its radius
+const rounds = ({ sides: [{ pins }, { pins: far }] }) => pins.map(([x, y], i) => [((x + far[i][0]) / 2) * CELL, ((y + far[i][1]) / 2) * CELL]);
+function drawRounds(b, part) {
+  const [{ out: [ox, oy] }] = part.sides;
+  b.fillStyle = `rgba(${INK.path}, 0.75)`;
+  for (const side of part.sides) for (const [x, y] of side.pins) b.fillRect(x * CELL - 4, y * CELL - 4, 8, 8);
+  b.lineWidth = 1.2;
+  b.strokeStyle = `rgba(${INK.path}, 0.75)`;
+  const way = Math.atan2(oy, ox);
+  for (const [x, y] of rounds(part)) {
+    b.fillStyle = `rgba(${INK.pour}, 1)`;
+    b.beginPath();
+    b.arc(x, y, ROUND, 0, Math.PI * 2);
+    b.fill();
+    b.stroke();
+    b.fillStyle = `rgba(${INK.path}, 0.6)`;
+    b.beginPath();
+    b.arc(x, y, ROUND - 2, way - 0.75, way + 0.75);
+    b.closePath();
+    b.fill();
+    b.fillStyle = `rgba(${INK.path}, 0.95)`;
+    b.save();
+    b.font = '7px ui-monospace, Consolas, monospace';
+    b.fillText(part.value, x - ox * 2.5, y - oy * 3);
+    b.restore();
+  }
 }
 
 // A row of series resistors across a bus (seriesRows): one on each line, or one package
@@ -1240,7 +1304,7 @@ function drawPart(b, part, backdrop) {
     return;
   }
   if (part.kind === 'row') {
-    (part.type === 'coupling' ? drawCoupling : drawSeries)(b, part);
+    ({ coupling: drawCoupling, round: drawRounds }[part.type] || drawSeries)(b, part);
     return;
   }
   if (part.kind === 'passive') {
@@ -2587,7 +2651,13 @@ export function startCircuit({ still = false, resume = false } = {}) {
               // The part lights up as data lands on it.
               ctx.strokeStyle = `rgba(${flash.color}, ${(flash.life / 0.5 * 0.6).toFixed(3)})`;
               const [fx, fy, fw, fh] = outline(flash.part);
-              if (['can', 'cell', 'coax'].includes(flash.part.type)) {
+              if (flash.part.type === 'round') {
+                for (const [x, y] of rounds(flash.part)) {
+                  ctx.beginPath();
+                  ctx.arc(x, y, ROUND, 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+              } else if (['can', 'cell', 'coax'].includes(flash.part.type)) {
                 ctx.beginPath();
                 ctx.arc(fx + fw / 2, fy + fh / 2, fw / 2, 0, Math.PI * 2);
                 ctx.stroke();
