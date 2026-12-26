@@ -143,6 +143,7 @@ assets/js/features/mail.js
 assets/js/features/mail-tools.js
 assets/js/features/hookline.js
 assets/js/features/winevents.js
+assets/js/features/ad-tools.js
 assets/js/data/mail.js
 assets/js/ui/theme.js
 assets/js/ui/rm-rf.js

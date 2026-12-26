@@ -33,6 +33,10 @@ import { seatFiles, seatDirs, missionCommands } from './mission-engine.js';
 import { MAIL_TOOLS } from './mail-tools.js';
 // The red team's campaign tool (Gone phishing, Act 1), on ubuntu-red.
 import { hookline } from './hookline.js';
+// The blue team's Winbows tools on dc01 (Spray and pray): the Security log, the account,
+// the password policy and the firewall.
+import { AD_TOOLS } from './ad-tools.js';
+import { securityLog } from './winevents.js';
 const LAB_TOOLS = Object.freeze({ ...MAIL_TOOLS, hookline: Object.freeze({ vm: 'ubuntu-red', run: hookline, package: null }) });
 
 // The network commands' pacing (owner request, October 11, 2026): their lines arrive over
@@ -749,6 +753,15 @@ const POWERSHELL_HELP = Object.freeze({
   taskkill: { usage: 'taskkill [/f] /im <name> | /pid <id>', about: 'End a process (/f forces it). Careful with system processes.' },
   'get-process': { usage: 'Get-Process', about: 'List the running processes.', aliases: 'ps, gps' },
   'stop-process': { usage: 'Stop-Process -Name <name> | -Id <id>', about: 'End a process.', aliases: 'kill, spps' },
+  // Spray and pray's tools on the domain controller (onVm: only there).
+  'get-winevent': { usage: 'Get-WinEvent -LogName Security [-MaxEvents N] [-FilterXPath "*[System[EventID=N]]"]', about: 'Read the Security log, newest first, optionally one event Id.', onVm: 'dc01' },
+  'get-eventlog': { usage: 'Get-EventLog -LogName Security [-InstanceId N] [-Newest N]', about: 'The older way to read the Security log.', onVm: 'dc01' },
+  wevtutil: { usage: 'wevtutil epl Security <file>', about: 'Export the Security log to a file (into your user folder).', onVm: 'dc01' },
+  'get-aduser': { usage: 'Get-ADUser <account> [-Properties PasswordLastSet,PasswordNeverExpires,LastLogonDate,Description|*] | -Filter *', about: 'Show a domain account.', onVm: 'dc01' },
+  'set-adaccountpassword': { usage: 'Set-ADAccountPassword -Identity <account> -Reset', about: 'Reset an account to a random password (never shown in this lab).', onVm: 'dc01' },
+  'set-aduser': { usage: 'Set-ADUser -Identity <account> -PasswordNeverExpires $false', about: "Change an account's settings.", onVm: 'dc01' },
+  net: { usage: 'net accounts [/minpwlen:N] [/lockoutthreshold:N] [/domain]', about: "Show or set the domain's password policy.", onVm: 'dc01' },
+  'new-netfirewallrule': { usage: 'New-NetFirewallRule -DisplayName <name> -RemoteAddress <address> -Action Block', about: 'Block a lab machine at this server (inbound).', onVm: 'dc01' },
   help: { usage: 'help [command]', about: 'List the commands on this computer, or explain one.', aliases: 'Get-Help, ?' },
   exit: { usage: 'exit', about: 'Close the session.' },
 });
@@ -769,7 +782,7 @@ function helpList(guest) {
   // in each command's own help (dism -?), so no long usage pushes the column out (owner
   // bug report, October 10, 2026).
   if (guest.winbows) {
-    const rows = Object.values(POWERSHELL_HELP).map((entry) => [entry.usage.split(' ')[0], entry.about]);
+    const rows = Object.values(POWERSHELL_HELP).filter((entry) => !entry.onVm || entry.onVm === guest.vm.id).map((entry) => [entry.usage.split(' ')[0], entry.about]);
     const width = Math.max(...rows.map(([name]) => name.length)) + 2;
     return [
       out(helpHeading(guest)),
@@ -799,7 +812,7 @@ function helpList(guest) {
 function helpFor(guest, name) {
   if (guest.winbows) {
     const canonical = POWERSHELL_ALIASES[name] || name;
-    if (!Object.hasOwn(POWERSHELL_HELP, canonical)) return null;
+    if (!Object.hasOwn(POWERSHELL_HELP, canonical) || (POWERSHELL_HELP[canonical].onVm && POWERSHELL_HELP[canonical].onVm !== guest.vm.id)) return null;
     const entry = POWERSHELL_HELP[canonical];
     return [
       out('NAME'), out(`    ${canonical}`), out(' '),
@@ -1126,6 +1139,31 @@ function mailTool(name, args, g) {
   if (name === 'passwd') return { lines: [err('passwd: (simulated) accounts are only managed on mail01 in this lab')], failed: true };
   if (g.image.apt && tool.package) return { lines: [err(`Command '${name}' not found, but can be installed with:`), err(' '), err(`sudo apt install ${tool.package}`), err(' ')], echo: name, failed: true };
   return { lines: [err(g.image.shell === 'ash' ? `-ash: ${name}: not found` : `bash: ${name}: command not found`)], failed: true };
+}
+
+// Spray and pray's cmdlets run on dc01, the domain controller. Elsewhere: no Active
+// Directory module (not recognized), and no events in the lab's other Security logs.
+const NOT_RECOGNIZED = 'The term is not recognized as a cmdlet, function, script file, or executable program.';
+function adTool(name, run, args, g) {
+  if (g.vm.id === 'dc01') return run(g, args);
+  if (name === 'get-winevent' || name === 'get-eventlog') return { lines: [err(`${name === 'get-winevent' ? 'Get-WinEvent' : 'Get-EventLog'} : No events were found that match the specified selection criteria.`)], echo: null, failed: true };
+  return { lines: [err(NOT_RECOGNIZED)], echo: null, failed: true };
+}
+// wevtutil epl Security <file> (dc01): exports the Security log, as text in this lab, into
+// a folder the user may write (the evidence step). The file holds the log's rows, oldest
+// first, so a copy keeps every line the trail had at that moment.
+function wevtutil(g, args) {
+  if (g.vm.id !== 'dc01') return { lines: [err(NOT_RECOGNIZED)], echo: null, failed: true };
+  if (args.length !== 3 || args[0].toLowerCase() !== 'epl' || args[1].toLowerCase() !== 'security') {
+    return { lines: [err('Usage: wevtutil epl Security <file>  (simulated: export only)')], echo: null, failed: true, reason: 'invalid' };
+  }
+  const dest = destination(g, args[2].replace(/\\/g, '/'), 'Security.evtx');
+  if (!dest) return { lines: [err('Failed to export log Security. The system cannot find the path specified.')], echo: null, failed: true };
+  const rows = securityLog(g.vm.id, scenarioOf(g)).map((event) => event.row).reverse();
+  const echo = `wevtutil epl Security ${argPath(g, [...dest.parent, dest.name])}`;
+  const saved = saveFile(g, dest.parent, dest.name, `${rows.join('\n')}\n`);
+  if (!saved.ok) return writeError(saved.error, 'Failed to export log Security', echo, isRoot(g));
+  return { lines: [], echo, changed: true, read: 'eventlog/security' };
 }
 
 // ---------- Winbows servicing: sfc and DISM (owner request, October 10, 2026) ----------
@@ -1477,7 +1515,10 @@ const POWERSHELL = (() => {
     'get-process': (args) => (args.length ? { lines: [err('Get-Process : Cannot find a process with that name.')], echo: null, failed: true } : { lines: getProcess() }),
     'stop-process': (args) => stopProcess(args),
     exit: BASH.exit,
+    wevtutil: (args, g) => wevtutil(g, args),
   };
+  // Spray and pray's cmdlets (features/ad-tools.js), on the domain controller only.
+  for (const [name, run] of Object.entries(AD_TOOLS)) commands[name] = (args, g) => adTool(name, run, args, g);
   // PowerShell's aliases and cmdlet names for the same commands.
   for (const [name, target] of Object.entries(POWERSHELL_ALIASES)) commands[name] = target === 'stop-process' ? (args) => stopProcess(args, name) : commands[target];
   return Object.freeze(commands);
