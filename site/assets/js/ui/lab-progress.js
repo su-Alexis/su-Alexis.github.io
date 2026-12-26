@@ -59,6 +59,9 @@ export function onProgress(listener) {
 const notify = () => {
   for (const listener of [...listeners]) listener();
 };
+// Something Tickets shows changed without a flag: a VM powered on or off, so a step that
+// needs it (objective.needs) says so or stops saying so. Called by layers/layer2.js.
+export const progressChanged = () => notify();
 
 // The mission flags set so far.
 export function missionFlags() {
@@ -85,11 +88,15 @@ export function scenarioFlags() {
 
 // Records evidence (known ids only), in the order given, after what is already there.
 // Returns the ones that were new.
+// Tells the listeners: a message that waits for evidence (the Mail app) arrives with it.
 export function addEvidence(ids) {
   const wanted = Array.isArray(ids) ? ids : [];
   const flags = readFlags();
   const added = [...new Set(wanted.filter((id) => EVIDENCE_IDS.includes(id) && !flags.includes(id)))];
-  if (added.length) writeAdded(flags, added);
+  if (added.length) {
+    writeAdded(flags, added);
+    notify();
+  }
   return added;
 }
 

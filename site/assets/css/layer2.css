@@ -6746,6 +6746,22 @@ button.ed-menu:focus-visible {
   background: rgba(108, 203, 95, 0.12);
 }
 
+/* One act of a two-act mission (purple missions, December 2026): a ruled section per act;
+   an act played on another VM is one muted line. */
+.tk-act {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.tk-act-name {
+  margin: 0 0 2px;
+  font-size: 1rem;
+  color: inherit;
+}
+
+.tk-act.is-elsewhere { opacity: 0.8; }
+
 .tk-report {
   padding-top: 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.18);
@@ -6796,6 +6812,7 @@ button.ed-menu:focus-visible {
 .ub-root .tk-locked,
 .ub-root .tk-report-error { color: #9c3a07; }
 .ub-root .tk-ask,
+.ub-root .tk-act,
 .ub-root .tk-report { border-top-color: rgba(0, 0, 0, 0.15); }
 .ub-root .tk-choice { border-color: #c0bfbc; background: #fff; color: #241f31; }
 /* Hints and ticks in a readable green on the white window (owner request, October 12,
@@ -6806,3 +6823,337 @@ button.ed-menu:focus-visible {
 .ub-root .tk-closing { border-left-color: #1e7b34; background: rgba(30, 123, 52, 0.1); }
 .ub-root .tk-choice[aria-pressed='true'] { border-color: #e95420; background: #fde9e0; }
 .ub-root .tk button:focus-visible { outline-color: #e95420; }
+
+/* ---------- Mail: Lookout on Winbows, Mail on Ubuntu (ui/guest-mail.js) ----------
+   Gone phishing (#1046, December 26, 2026). One three-pane layout on both desktops: the
+   folders with counts, the folder's messages, and the reading pane (headers, then the body
+   or its original, then any attached message). Lookout (.is-winbows) follows the dark
+   Winbows 11 apps (File Explorer above); Mail (.is-ubuntu) the light GNOME windows, with
+   Ubuntu's orange for the selection as Tickets uses. The .ml root is a named size
+   container: a narrow window stacks the folders over the list over the reading pane, with
+   no script measuring anything. The envelope icons are CSS gradients, nothing copied. */
+.win-icon-mail .win-icon-glyph,
+.ub-app-mail .ub-app-icon,
+.ml-attached-icon {
+  border: 2px solid currentColor;
+  background:
+    linear-gradient(to top right, transparent calc(50% - 1px), currentColor calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)) left top / 50% 62% no-repeat,
+    linear-gradient(to top left, transparent calc(50% - 1px), currentColor calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)) right top / 50% 62% no-repeat,
+    #fff;
+}
+
+.win-icon-mail .win-icon-glyph {
+  color: #0f6cbd;
+}
+
+.ub-app-mail .ub-app-icon {
+  height: 24px;
+  border-radius: 4px;
+  color: #3584e4;
+}
+
+.ml {
+  container: ml / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+}
+
+.ml p {
+  margin: 0;
+}
+
+.ml button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ml-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid;
+}
+
+.ml-brand {
+  flex: none;
+  font-weight: 700;
+}
+
+.ml-account {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ml-main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(110px, 0.7fr) minmax(170px, 1.3fr) minmax(0, 2.6fr);
+  min-height: 0;
+}
+
+.ml-folders,
+.ml-list,
+.ml-read {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.ml-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 6px;
+  border-right: 1px solid;
+}
+
+.ml-folder {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+}
+
+.ml-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.ml-list {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid;
+}
+
+.ml-row {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid;
+  background: transparent;
+  text-align: left;
+}
+
+.ml-from,
+.ml-subject-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ml-subject-line {
+  grid-column: 1 / -1;
+}
+
+.ml-date {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* Not opened yet in this session: bold, with a bar on the left. */
+.ml-row.is-unread .ml-from,
+.ml-row.is-unread .ml-subject-line {
+  font-weight: 700;
+}
+
+.ml-read {
+  padding: 12px 16px;
+}
+
+.ml .ml-empty {
+  padding: 14px 12px;
+}
+
+.ml-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.ml-source {
+  margin-left: auto;
+}
+
+.ml-button {
+  padding: 4px 10px;
+  border: 1px solid;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.ml .ml-context {
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.ml-head {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid;
+}
+
+.ml-field {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ml-value {
+  overflow-wrap: anywhere;
+}
+
+.ml-field.is-subject .ml-value {
+  font-weight: 600;
+}
+
+/* The body or the raw source: plain text, wrapped so nothing scrolls sideways. */
+.ml-text {
+  margin: 0;
+  font: inherit;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ml-text.is-source {
+  font-family: Consolas, "Cascadia Mono", var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ml-attached {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 14px;
+  padding: 8px 10px;
+  border: 1px solid;
+  border-radius: 6px;
+}
+
+.ml-attached-icon {
+  flex: none;
+  width: 22px;
+  height: 16px;
+  border-width: 1.5px;
+  border-radius: 2px;
+}
+
+.ml .ml-attached-name {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ml button:focus-visible,
+.ml-read:focus-visible {
+  outline: 2px solid;
+  outline-offset: -2px;
+}
+
+/* A narrow window: folders in a row on top, then the list, then the reading pane. */
+@container ml (max-width: 600px) {
+  .ml-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(4.5rem, 1fr) minmax(0, 2fr);
+  }
+
+  .ml-folders {
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding: 6px;
+    border-right: 0;
+    border-bottom: 1px solid;
+  }
+
+  .ml-list {
+    border-right: 0;
+    border-bottom: 1px solid;
+  }
+}
+
+/* Lookout: Winbows 11 dark, Winbows blue for the selection, a white focus ring. */
+.ml.is-winbows {
+  background: #191919;
+  color: #f3f3f3;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+
+.ml.is-winbows .ml-bar { border-color: #333; background: #2b2b2b; }
+.ml.is-winbows .ml-brand { color: #60cdff; }
+.ml.is-winbows .ml-account,
+.ml.is-winbows .ml-count,
+.ml.is-winbows .ml-date,
+.ml.is-winbows .ml-label,
+.ml.is-winbows .ml-context,
+.ml.is-winbows .ml-empty { color: #b8b8b8; }
+.ml.is-winbows .ml-folders { border-color: #2e2e2e; background: #1f1f1f; }
+.ml.is-winbows .ml-list { border-color: #2e2e2e; }
+.ml.is-winbows .ml-row { border-color: #2a2a2a; }
+.ml.is-winbows .ml-read { background: #202020; }
+.ml.is-winbows .ml-folder:hover,
+.ml.is-winbows .ml-row:hover { background: rgba(255, 255, 255, 0.06); }
+.ml.is-winbows .ml-folder.is-picked,
+.ml.is-winbows .ml-row.is-picked { background: rgba(96, 205, 255, 0.16); }
+.ml.is-winbows .ml-folder.is-picked { box-shadow: inset 3px 0 0 #60cdff; }
+.ml.is-winbows .ml-row.is-unread { box-shadow: inset 3px 0 0 #60cdff; }
+.ml.is-winbows .ml-head { border-color: #333; }
+.ml.is-winbows .ml-button { border-color: #474747; background: #2b2b2b; }
+.ml.is-winbows .ml-button:hover { background: #353535; }
+.ml.is-winbows .ml-button[aria-pressed='true'] { border-color: #60cdff; background: #194660; }
+.ml.is-winbows .ml-attached { border-color: #3a3a3a; background: #262626; }
+.ml.is-winbows .ml-attached-icon { color: #0f6cbd; }
+.ml.is-winbows button:focus-visible,
+.ml.is-winbows .ml-read:focus-visible { outline-color: #fff; }
+
+/* Mail on Ubuntu: GNOME's light window, a sidebar, Ubuntu's orange for the selection. */
+.ml.is-ubuntu {
+  background: #fafafa;
+  color: #241f31;
+  font-family: Ubuntu, "Cantarell", system-ui, sans-serif;
+}
+
+.ml.is-ubuntu .ml-bar { border-color: #deddda; background: #f6f5f4; }
+.ml.is-ubuntu .ml-account,
+.ml.is-ubuntu .ml-count,
+.ml.is-ubuntu .ml-date,
+.ml.is-ubuntu .ml-label,
+.ml.is-ubuntu .ml-context,
+.ml.is-ubuntu .ml-empty { color: #5e5c64; }
+.ml.is-ubuntu .ml-folders { border-color: #deddda; background: #ebebeb; }
+.ml.is-ubuntu .ml-list { border-color: #deddda; background: #fff; }
+.ml.is-ubuntu .ml-row { border-color: #ebebeb; }
+.ml.is-ubuntu .ml-folder:hover,
+.ml.is-ubuntu .ml-row:hover { background: rgba(0, 0, 0, 0.05); }
+.ml.is-ubuntu .ml-folder.is-picked,
+.ml.is-ubuntu .ml-row.is-picked { background: #fde9e0; }
+.ml.is-ubuntu .ml-folder.is-picked { box-shadow: inset 3px 0 0 #e95420; }
+.ml.is-ubuntu .ml-row.is-unread { box-shadow: inset 3px 0 0 #e95420; }
+.ml.is-ubuntu .ml-head { border-color: rgba(0, 0, 0, 0.12); }
+.ml.is-ubuntu .ml-button { border-color: #c0bfbc; background: #fff; }
+.ml.is-ubuntu .ml-button:hover { background: #f0efed; }
+.ml.is-ubuntu .ml-button[aria-pressed='true'] { border-color: #e95420; background: #fde9e0; }
+.ml.is-ubuntu .ml-attached { border-color: #deddda; background: #fff; }
+.ml.is-ubuntu .ml-attached-icon { color: #3584e4; }
+.ml.is-ubuntu button:focus-visible,
+.ml.is-ubuntu .ml-read:focus-visible { outline-color: #e95420; }

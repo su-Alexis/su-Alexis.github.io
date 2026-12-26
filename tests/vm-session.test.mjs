@@ -14,6 +14,9 @@ globalThis.window = {
 const { cleanVms, readVms, writeVms, dropVm } = await import('../site/assets/js/ui/vm-session.js');
 const { clampVm, resizeVm, VM_EDGES } = await import('../site/assets/js/ui/windows-ui.js');
 const { SESSION_KEYS, VM_WINDOW, VM_LOG } = await import('../site/assets/js/core/constants.js');
+const { VMS } = await import('../site/assets/js/data/commands.js');
+// More entries than the lab has VMs: such a record is refused whole.
+const tooMany = (fill) => Array.from({ length: VMS.length + 1 }, fill);
 
 test('the VM session keeps known guests once, a valid front, and bounded numbers', () => {
   const clean = cleanVms({
@@ -24,7 +27,7 @@ test('the VM session keeps known guests once, a valid front, and bounded numbers
       { id: 'ws01', floating: false },
       { id: '__proto__' },
       { id: 'parrot01', floating: 'yes', x: NaN },
-      {}, {}, {}, {}, {},
+      ...tooMany(() => ({})).slice(4),
     ],
   });
   assert.deepEqual(clean.vms.map((vm) => vm.id), []);
@@ -47,7 +50,7 @@ test('the VM session keeps known guests once, a valid front, and bounded numbers
   assert.equal(ok.vms[1].x, 0);
   assert.equal(ok.front, 'parrot01');
   assert.equal(cleanVms({ v: 2, front: 'ubuntu-red', vms: [{ id: 'ws01' }] }).front, null, 'front must be running');
-  for (const raw of [null, 'x', { v: 1, vms: [] }, { v: 2, vms: 'ws01' }, { v: 2, vms: Array.from({ length: 9 }, () => ({})) }]) {
+  for (const raw of [null, 'x', { v: 1, vms: [] }, { v: 2, vms: 'ws01' }, { v: 2, vms: tooMany(() => ({})) }]) {
     assert.deepEqual(cleanVms(raw).vms, [], JSON.stringify(raw));
   }
 });

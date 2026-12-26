@@ -40,6 +40,16 @@ export const SERVICES = Object.freeze({
     svc(80, 'http', 'Apache httpd 2.4.58 ((Ubuntu))'),
     svc(443, 'https', 'Apache httpd 2.4.58 ((Ubuntu))'),
   ]),
+  // Corp's mail server (Gone phishing): SMTP in, submission, webmail, IMAP and ManageSieve.
+  mail01: Object.freeze([
+    svc(22, 'ssh', 'OpenSSH 9.6p1 Ubuntu 3ubuntu13.5 (Ubuntu Linux; protocol 2.0)'),
+    svc(25, 'smtp', 'Postfix smtpd'),
+    svc(80, 'http', 'Apache httpd 2.4.58 ((Ubuntu))'),
+    svc(443, 'https', 'Apache httpd 2.4.58 ((Ubuntu))'),
+    svc(587, 'submission', 'Postfix smtpd'),
+    svc(993, 'imaps', 'Dovecot imapd (Ubuntu)'),
+    svc(4190, 'sieve', 'Dovecot Pigeonhole sieve 1.0'),
+  ]),
   router01: Object.freeze([
     svc(22, 'ssh', 'Dropbear sshd 2022.83 (protocol 2.0)'),
     svc(53, 'domain', 'dnsmasq 2.90'),
@@ -57,9 +67,28 @@ export const SERVICES = Object.freeze({
 // What each machine's web server says it is (curl -I).
 export const HTTP_SERVERS = Object.freeze({
   web01: 'Apache/2.4.58 (Ubuntu)',
+  mail01: 'Apache/2.4.58 (Ubuntu)',
   router01: 'uhttpd',
   cam01: 'lighttpd/1.4.59',
 });
 
 // How long each one takes to answer a ping, in ms (a small, steady lab).
 export const LATENCY = Object.freeze({ default: 0.42, router01: 0.31, cam01: 1.8 });
+
+// DNS records the lab's resolver (dnsmasq on router01) holds beyond the VMs' own names
+// (Gone phishing, December 26, 2026). mx: a domain's mail exchangers ({ preference,
+// host }); a: names that are not a VM's own host name, with the address they point to.
+// c0rp.example (a zero for the o) is the red team's look-alike domain; it points at
+// ubuntu-red, which hosts the campaign's mail and landing page. All reserved names and
+// lab addresses (doctrine section 3). features/fake-network.js nslookup reads these.
+export const DNS_RECORDS = Object.freeze({
+  mx: Object.freeze({
+    'corp.example': Object.freeze([Object.freeze({ preference: 10, host: 'mail01.corp.example' })]),
+    'c0rp.example': Object.freeze([Object.freeze({ preference: 10, host: 'mail.c0rp.example' })]),
+  }),
+  a: Object.freeze({
+    'c0rp.example': '198.51.100.31',
+    'mail.c0rp.example': '198.51.100.31',
+    'login.c0rp.example': '198.51.100.31',
+  }),
+});

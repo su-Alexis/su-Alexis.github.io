@@ -27,7 +27,13 @@ import { ipconfig, ifconfig, ipCommand } from './netconfig.js';
 import { evidenceFrom, evidenceLines, fixtureText, fixturePaths, stateOf, forwardedFiles, forwardedFile, fixtureAt, stateForText, backupFiles, blocked, firewallRules } from './scenario.js';
 import { VMS } from '../data/commands.js';
 // Files missions put on their seats (a mission's content.files).
-import { seatFiles, missionCommands } from './mission-engine.js';
+import { seatFiles, seatDirs, missionCommands } from './mission-engine.js';
+// The blue team's mail and DNS tools (Gone phishing): doveadm, postmap and passwd on
+// mail01, service on router01.
+import { MAIL_TOOLS } from './mail-tools.js';
+// The red team's campaign tool (Gone phishing, Act 1), on ubuntu-red.
+import { hookline } from './hookline.js';
+const LAB_TOOLS = Object.freeze({ ...MAIL_TOOLS, hookline: Object.freeze({ vm: 'ubuntu-red', run: hookline, package: null }) });
 
 // The network commands' pacing (owner request, October 11, 2026): their lines arrive over
 // time, like the real tools, through the console's streaming (each line's ms). Applied
@@ -97,6 +103,13 @@ function buildTree(vm, image) {
     const path = fill(dir, vm).split('/');
     tree.set(key(path), { path, dir: true });
   }
+  // Folders a mission adds for files the image has nowhere to keep (mail01's /etc/postfix),
+  // only below folders that exist.
+  for (const dir of seatDirs(vm.id)) {
+    const path = dir.split('/');
+    const parent = tree.get(key(path.slice(0, -1)));
+    if (parent && parent.dir && !tree.has(key(path))) tree.set(key(path), { path, dir: true });
+  }
   for (const [file, content] of Object.entries(image.files)) {
     const path = fill(file, vm).split('/');
     tree.set(key(path), { path, dir: false, content: fill(content, vm) });
@@ -111,7 +124,11 @@ function buildTree(vm, image) {
     for (let depth = 1; depth < path.length; depth += 1) {
       if (!tree.has(key(path.slice(0, depth)))) tree.set(key(path.slice(0, depth)), { path: path.slice(0, depth), dir: true });
     }
-    const content = sourceImage && Object.hasOwn(sourceImage.files, entry.source) ? fill(sourceImage.files[entry.source], source) : '';
+    // The source's own lines: its image's file, or the file a mission put on it (mail01's
+    // mail.log, router01's dnsmasq.log).
+    const missionFile = seatFiles(source.id).find((file) => file.path === entry.source);
+    const content = sourceImage && Object.hasOwn(sourceImage.files, entry.source) ? fill(sourceImage.files[entry.source], source)
+      : missionFile ? missionFile.content : '';
     tree.set(key(path), { path, dir: false, content });
   }
   // Mission files on this VM, and its scenario fixtures (their text comes from the
@@ -372,25 +389,32 @@ function writeFixture(guest, fixture, text, echo, prefix, extra = {}, deniedText
 // is saved like any edit. The expression is free text: it is kept in the echo only when
 // it turns a fixture into a known version (then both halves are the site's own text).
 const SED_DENIED = "sed: couldn't open temporary file: Permission denied";
+// '$a text' (GNU and BusyBox sed: append a last line) adds a line, as Gone phishing's
+// blocklist and sinkhole edits do (December 26, 2026); the text is kept in the echo under
+// the same rule.
 function sed(guest, args) {
-  const usage = { lines: [err("Usage: sed -i 's/old/new/[g]' <file>")], echo: null, failed: true };
+  const usage = { lines: [err("Usage: sed -i 's/old/new/[g]' <file>  or  sed -i '$a text' <file>")], echo: null, failed: true };
   const rest = [...args];
   if (rest[0] !== '-i') return { lines: [err("sed: (simulated) this lab's sed only edits files in place: sed -i 's/old/new/' <file>")], echo: null, failed: true };
   rest.shift();
   const expr = rest.shift(); // quotes are already read (shellWords)
-  const match = typeof expr === 'string' && expr.length <= 128 && /^[\x20-\x7e]+$/.test(expr) ? /^s\/([^/]+)\/([^/]*)\/(g?)$/.exec(expr) : null;
-  if (!match || rest.length !== 1) return usage;
-  const [, from, to, global] = match;
+  const printable = typeof expr === 'string' && expr.length <= 128 && /^[\x20-\x7e]+$/.test(expr);
+  const match = printable ? /^s\/([^/]+)\/([^/]*)\/(g?)$/.exec(expr) : null;
+  const append = printable && !match ? /^\$a\\? *(\S.*)$/.exec(expr) : null;
+  if ((!match && !append) || rest.length !== 1) return usage;
+  const [, from, to, global] = match || [];
   const target = resolve(guest, rest[0]);
   if (!target) return { lines: [err("sed: can't read: No such file or directory")], echo: null, failed: true };
   if (target.dir) return { lines: [err("sed: couldn't edit: not a regular file")], echo: null, failed: true };
   const before = fileText(guest, target);
-  const after = before.split('\n').map((line) => (global ? line.split(from).join(to) : line.replace(from, () => to))).join('\n');
+  const after = append ? `${before.replace(/\n+$/, '')}\n${append[1]}\n`
+    : before.split('\n').map((line) => (global ? line.split(from).join(to) : line.replace(from, () => to))).join('\n');
+  const shown = append ? `$a ${append[1]}` : `s/${from}/${to}/${global}`;
   const fixture = fixtureAt(guest.vm.id, guest.key(target.path));
   if (fixture) {
     // Nothing matched: sed changes nothing and says nothing.
     if (after === before) return isRoot(guest) ? { lines: [], echo: null } : { lines: [err(SED_DENIED)], echo: null, failed: true, reason: 'not-root' };
-    const echo = stateForText(fixture, after) !== null ? `sed -i 's/${from}/${to}/${global}' ${argPath(guest, target.path)}` : null;
+    const echo = stateForText(fixture, after) !== null ? `sed -i '${shown}' ${argPath(guest, target.path)}` : null;
     return writeFixture(guest, fixture, after, echo, 'sed', {}, SED_DENIED);
   }
   if (!canWrite(guest, target.path.slice(0, -1))) {
@@ -679,8 +703,14 @@ const LINUX_HELP = Object.freeze({
   grep: { usage: 'grep [-i] [-n] [-c] [-v] <text> <file>', about: 'Print the lines of a file that contain the text (-i ignores case, -n numbers lines, -c counts, -v inverts).' },
   tail: { usage: 'tail [-n lines] <file>', about: 'Print the last lines of a file (10 unless -n says).' },
   cp: { usage: 'cp <file> <destination>', about: 'Copy a file (into your home, or /tmp).' },
-  nslookup: { usage: 'nslookup <host|address>', about: 'Look a lab name up for its address, or an address for its name.' },
-  sed: { usage: "sed -i 's/old/new/[g]' <file>", about: 'Replace text in a file, in place (plain text, not a regex).' },
+  nslookup: { usage: 'nslookup [-type=mx] <host|address>', about: "Look a lab name up for its address, an address for its name, or (-type=mx) a domain's mail server." },
+  sed: { usage: "sed -i 's/old/new/[g]' <file>", about: "Replace text in a file, in place (plain text, not a regex); sed -i '$a text' <file> adds a last line." },
+  // Gone phishing's tools, each on its own machine (onVm).
+  doveadm: { usage: 'doveadm <command>', about: 'Dovecot admin: who, kick, search, move and sieve for the mailboxes (needs sudo).', onVm: 'mail01' },
+  postmap: { usage: 'postmap /etc/postfix/sender_access', about: "Rebuild Postfix's lookup table from the file, so a change goes live (needs sudo).", onVm: 'mail01' },
+  passwd: { usage: 'passwd -S|-l|-u <user>', about: 'Show, lock or unlock an account (needs sudo).', onVm: 'mail01' },
+  service: { usage: 'service dnsmasq restart|reload|status', about: 'Restart the resolver so its configuration goes live.', onVm: 'router01' },
+  hookline: { usage: 'hookline <command>', about: "The red team's campaign tool for this authorized test (hookline help lists its commands).", onVm: 'ubuntu-red' },
   ufw: { usage: 'ufw status | ufw [delete] deny from <address>', about: "Show or change this machine's firewall (needs sudo). deny drops the packets.", needs: 'ufw' },
   whoami: { usage: 'whoami', about: 'Print the user you are logged in as.' },
   id: { usage: 'id', about: 'Print your user and group ids.' },
@@ -698,8 +728,8 @@ const LINUX_HELP = Object.freeze({
 
 // Whether a help entry applies to this machine (sudo and apt only where they exist).
 const hasUfw = (guest) => guest.image.id === 'ubuntu' || guest.image.id === 'ubuntuserver';
-const hasHelp = (guest, entry) => !entry.needs || (entry.needs === 'apt' ? Boolean(guest.image.apt)
-  : entry.needs === 'ufw' ? hasUfw(guest) : Boolean(guest.image.apt && guest.image.apt.parrot));
+const hasHelp = (guest, entry) => (!entry.onVm || entry.onVm === guest.vm.id) && (!entry.needs || (entry.needs === 'apt' ? Boolean(guest.image.apt)
+  : entry.needs === 'ufw' ? hasUfw(guest) : Boolean(guest.image.apt && guest.image.apt.parrot)));
 const POWERSHELL_HELP = Object.freeze({
   dir: { usage: 'dir [path]', about: 'List the items in a folder.', aliases: 'Get-ChildItem, ls, gci' },
   cd: { usage: 'cd <path>', about: 'Change folder. .. goes up one, ~ is your home.', aliases: 'Set-Location, sl' },
@@ -1066,6 +1096,11 @@ const BASH = Object.freeze({
   tail: (args, g) => tail(g, args),
   cp: (args, g) => cp(g, args),
   sed: (args, g) => sed(g, args),
+  doveadm: (args, g) => mailTool('doveadm', args, g),
+  postmap: (args, g) => mailTool('postmap', args, g),
+  passwd: (args, g) => mailTool('passwd', args, g),
+  service: (args, g) => mailTool('service', args, g),
+  hookline: (args, g) => mailTool('hookline', args, g),
   // ufw ships with Ubuntu (desktop and server); elsewhere the shell does not know it.
   ufw: (args, g) => (hasUfw(g) ? ufw(g, args) : { lines: [err(g.image.shell === 'ash' ? '-ash: ufw: not found' : 'bash: ufw: command not found')], failed: true }),
   whoami: (args, g) => ({ lines: [out(isRoot(g) ? 'root' : g.vm.user)] }),
@@ -1081,6 +1116,17 @@ const BASH = Object.freeze({
   clear: () => ({ lines: [], clear: true }),
   exit: () => ({ lines: [out("this is the VM's console. '_' minimizes it; 'vm stop' in tty1 powers it off.")] }),
 });
+
+// Gone phishing's tools (features/mail-tools.js, features/hookline.js) run only on their
+// own machine; elsewhere the shell answers as it would without them (Ubuntu offers the
+// package to install where there is one).
+function mailTool(name, args, g) {
+  const tool = LAB_TOOLS[name];
+  if (g.vm.id === tool.vm) return tool.run(g, args);
+  if (name === 'passwd') return { lines: [err('passwd: (simulated) accounts are only managed on mail01 in this lab')], failed: true };
+  if (g.image.apt && tool.package) return { lines: [err(`Command '${name}' not found, but can be installed with:`), err(' '), err(`sudo apt install ${tool.package}`), err(' ')], echo: name, failed: true };
+  return { lines: [err(g.image.shell === 'ash' ? `-ash: ${name}: not found` : `bash: ${name}: command not found`)], failed: true };
+}
 
 // ---------- Winbows servicing: sfc and DISM (owner request, October 10, 2026) ----------
 // The two repair tools, with their own output and progress, on every Winbows image (both
@@ -1744,14 +1790,17 @@ function resultOf(guest, echo, failed, handled) {
     account: isRoot(guest) ? 'root' : guest.vm.user,
     outcome: !failed ? 'ok' : DENIED.includes(reason) ? 'denied' : 'failed',
     reason: failed ? reason : '',
-    evidence: evidenceFrom({ seat, target, contact: handled.contact }, stateOf(target, scenarioOf(guest))),
+    // contacts: several requests in one command (hookline use: IMAP, then ManageSieve).
+    evidence: [handled.contact, ...(Array.isArray(handled.contacts) ? handled.contacts : [])].filter(Boolean)
+      .flatMap((contact) => evidenceFrom({ seat, target, contact }, stateOf(target, scenarioOf(guest)))),
     // The file a read-only command read (cat, grep, tail, cp's source: its tree key), and
     // the lab VM a name lookup answered with (nslookup), for missions that ask for them.
     ...(typeof handled.read === 'string' && !failed ? { read: handled.read } : {}),
     ...(typeof handled.lookup === 'string' && !failed ? { lookup: handled.lookup } : {}),
-    // A change the command makes to the scenario (lab-restore apply); layers/layer2.js
-    // applies it after recording the evidence.
+    // A change the command makes to the scenario (lab-restore apply), or several (Gone
+    // phishing's tools); layers/layer2.js applies them after recording the evidence.
     ...(handled.effect ? { effect: handled.effect } : {}),
+    ...(Array.isArray(handled.effects) && handled.effects.length ? { effects: handled.effects } : {}),
   };
 }
 

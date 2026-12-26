@@ -7,9 +7,9 @@
 // work: unreachable, refused, protocol, not-found, auth, filtered) and contact ({ service, user? }
 // when the request reached a listening service, so the target's logs can show it).
 import { VMS } from '../data/commands.js';
-import { SERVICES, HTTP_SERVERS, LATENCY } from '../data/lab-network.js';
+import { SERVICES, HTTP_SERVERS, LATENCY, DNS_RECORDS } from '../data/lab-network.js';
 import { PAGES } from '../data/lab-web.js';
-import { fixtureRoute, blocked } from './scenario.js';
+import { fixtureRoute, blocked, stateOf } from './scenario.js';
 
 const out = (text) => ({ kind: 'out', text });
 const err = (text) => ({ kind: 'err', text });
@@ -367,21 +367,53 @@ export function curl(guest, args) {
   ], echo), knownPath ? '' : 'not-found', web);
 }
 
-// nslookup NAME|ADDRESS (Blue 1, owner-approved spec): the lab's resolver (dnsmasq on
+// nslookup [-type=mx] NAME|ADDRESS (Blue 1, owner-approved spec; MX and the extra records
+// for Gone phishing, owner-approved December 26, 2026): the lab's resolver (dnsmasq on
 // router01, data/lab-network.js) answers from the lab map only, forward (a name to its
-// address) or reverse (an address to its name). A name it does not know is never
+// address) or reverse (an address to its name), plus the records in DNS_RECORDS (mail
+// exchangers, and the look-alike c0rp.example names). A name it does not know is never
 // repeated. lookup: the VM the answer names (the mission result's lookup field).
+// The queries the missions care about are logged by router01's dnsmasq: target router01,
+// contact { service: 'dns', method: record type, path: name } (data/scenarios/router01.js).
+// Once router01's dnsmasq runs with the sinkhole (its dns fixture), c0rp.example names
+// answer NXDOMAIN, as dnsmasq's address=/c0rp.example/ does. The name was asked for and is
+// one the lab knows, so the answer may name it.
 const RESOLVER = VMS.find((vm) => vm.id === 'router01');
+const TYPE_FLAGS = Object.freeze(['-type=mx', '-query=mx', '-q=mx']);
+const sinkholed = (guest, name) => (name === 'c0rp.example' || name.endsWith('.c0rp.example'))
+  && stateOf('router01', typeof guest?.scenario === 'function' ? guest.scenario() : []).dns === 'sinkhole';
+const dnsContact = (method, name) => ({ target: RESOLVER.id, contact: { service: 'dns', method, path: name } });
 export function nslookup(guest, args) {
-  const info = help('nslookup', args, 'nslookup <host|address>', ["Answers from the lab's resolver for lab.example, corp.example and 198.51.100.0/24 only."]);
+  const info = help('nslookup', args, 'nslookup [-type=mx] <host|address>', ["Answers from the lab's resolver for lab.example, corp.example and 198.51.100.0/24 only."]);
   if (info) return info;
-  if (!validArgs(args) || args.length !== 1 || args[0].startsWith('-')) return failure('Usage: nslookup <host|address>');
+  const mx = validArgs(args) && args.length === 2 && TYPE_FLAGS.includes(args[0].toLowerCase());
+  if (!validArgs(args) || (!mx && (args.length !== 1 || args[0].startsWith('-')))) return failure('Usage: nslookup [-type=mx] <host|address>');
   const header = [`Server:         ${RESOLVER.ip}`, `Address:        ${RESOLVER.ip}#53`, ' '];
-  const vm = resolveHost(guest, args[0]);
-  const reverse = ipv4(args[0]) !== null;
-  if (!vm) {
-    return { lines: [...header.map(out), err(reverse ? '** server can\'t find that address: NXDOMAIN' : '** server can\'t find that name: NXDOMAIN')], echo: null, failed: true };
+  const missing = (text) => ({ lines: [...header.map(out), err(text)], echo: null, failed: true });
+  const raw = args[args.length - 1];
+  const asked = raw.toLowerCase().replace(/\.$/, '');
+  // A mail exchanger lookup: only the domains the lab's records name.
+  if (mx) {
+    const exchangers = Object.hasOwn(DNS_RECORDS.mx, asked) ? DNS_RECORDS.mx[asked] : null;
+    if (!exchangers) return missing('** server can\'t find that name: NXDOMAIN');
+    const text = [...header, 'Non-authoritative answer:', ...exchangers.map((entry) => `${asked}      mail exchanger = ${entry.preference} ${entry.host}.`)];
+    const named = VMS.find((vm) => exchangers.some((entry) => entry.host === (vm.host || vm.id)));
+    return { ...success(text, `nslookup -type=mx ${asked}`), ...dnsContact('MX', asked), ...(named ? { lookup: named.id } : {}) };
   }
+  // The extra names (c0rp.example): an address, or the sinkhole's NXDOMAIN (still a query
+  // router01 logged, so it keeps its contact; reason not-found, as nslookup exits 1).
+  if (Object.hasOwn(DNS_RECORDS.a, asked)) {
+    if (sinkholed(guest, asked)) {
+      return { lines: [...header.map(out), err(`** server can't find ${asked}: NXDOMAIN`)], echo: `nslookup ${asked}`, failed: true, reason: 'not-found', ...dnsContact('A', asked) };
+    }
+    const address = DNS_RECORDS.a[asked];
+    const text = [...header, 'Non-authoritative answer:', `Name:   ${asked}`, `Address: ${address}`];
+    const behind = VMS.find((vm) => vm.ip === address);
+    return { ...success(text, `nslookup ${asked}`), ...dnsContact('A', asked), ...(behind ? { lookup: behind.id } : {}) };
+  }
+  const vm = resolveHost(guest, raw);
+  const reverse = ipv4(raw) !== null;
+  if (!vm) return missing(reverse ? '** server can\'t find that address: NXDOMAIN' : '** server can\'t find that name: NXDOMAIN');
   const name = vm.host || vm.id;
   const text = reverse
     ? [...header, `${vm.ip.split('.').reverse().join('.')}.in-addr.arpa      name = ${name}.`]

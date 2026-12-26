@@ -119,6 +119,7 @@ assets/js/ui/windows-ui.js
 assets/js/ui/guest-desktop.js
 assets/js/ui/guest-browser.js
 assets/js/ui/guest-editor.js
+assets/js/ui/guest-mail.js
 assets/js/features/lab-web.js
 assets/js/data/lab-web.js
 assets/js/features/mission-engine.js
@@ -130,9 +131,16 @@ assets/js/data/missions/ws01-baseline.js
 assets/js/data/missions/red-1.js
 assets/js/data/missions/red-2.js
 assets/js/data/missions/blue-1.js
+assets/js/data/missions/phish-1.js
 assets/js/features/scenario.js
 assets/js/data/scenarios/index.js
 assets/js/data/scenarios/web01.js
+assets/js/data/scenarios/mail01.js
+assets/js/data/scenarios/router01.js
+assets/js/features/mail.js
+assets/js/features/mail-tools.js
+assets/js/features/hookline.js
+assets/js/data/mail.js
 assets/js/ui/theme.js
 assets/js/ui/rm-rf.js
 assets/js/data/shell-text.js

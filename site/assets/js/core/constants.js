@@ -43,7 +43,7 @@ export const HUNT_VERSION = 1;
 // mission flags later. "vm lock" clears keys again.
 export const PROGRESS_STORAGE_KEY = `${STORAGE_PREFIX}progress`;
 export const PROGRESS_VERSION = 1;
-export const UNLOCK_IDS = Object.freeze(['vm-parrot01', 'vm-ubuntu-blue', 'vm-ubuntu-red', 'vm-dc01', 'vm-web01', 'vm-router01', 'vm-cam01']);
+export const UNLOCK_IDS = Object.freeze(['vm-parrot01', 'vm-ubuntu-blue', 'vm-ubuntu-red', 'vm-dc01', 'vm-web01', 'vm-mail01', 'vm-router01', 'vm-cam01']);
 
 // Terminal window and transcript, kept per tab so the console follows the visitor
 // between pages. Only validated output is stored; raw typed input never is.

@@ -117,6 +117,14 @@ const timeAt = (n) => {
   return `${two(Math.floor(seconds / 3600) % 24)}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
 };
 
+// When a piece of evidence happened, as its log lines show it ('HH:MM:SS'), or null when
+// it has not happened (the Mail app dates a delivered message by its log line).
+export function evidenceTime(id, flags) {
+  const seen = (Array.isArray(flags) ? flags : []).filter((entry) => EVIDENCE_IDS.includes(entry));
+  const n = seen.indexOf(id);
+  return n === -1 ? null : timeAt(n);
+}
+
 // The lines evidence adds to a log on a scenario machine, after the file's own authored
 // lines, in the order it happened. vmId and path are the guest's own (path: its tree
 // key); flags is the scenario list.
@@ -164,15 +172,16 @@ export const fixturePaths = (vmId) => FIXTURES.filter((entry) => entry.vm === vm
 
 // Forwarded logs (a scenario's forward, data/scenarios/): { to, path, vm, source } with
 // path the file on the receiving VM and source the same log on the scenario machine.
-// features/guest-engine.js gives the receiver these files (the source image's lines) and
-// adds the source's evidence lines when one is read, so both copies always agree.
+// features/guest-engine.js gives the receiver these files (the source's own lines) and
+// adds the source's evidence lines when one is read, so both copies always agree. A file
+// is a path below var/log/ (kept below the forward's dir), or { source, as } for a log
+// kept elsewhere (router01's /tmp/dnsmasq.log arrives as dnsmasq.log).
 export const FORWARDED = Object.freeze(SCENARIOS.flatMap((scenario) => (scenario.forward
-  ? scenario.forward.files.map((file) => Object.freeze({
-    to: scenario.forward.to,
-    path: `${scenario.forward.dir}/${file.replace(/^var\/log\//, '')}`,
-    vm: scenario.vm,
-    source: file,
-  }))
+  ? scenario.forward.files.map((file) => {
+    const source = typeof file === 'string' ? file : file.source;
+    const name = typeof file === 'string' ? file.replace(/^var\/log\//, '') : file.as;
+    return Object.freeze({ to: scenario.forward.to, path: `${scenario.forward.dir}/${name}`, vm: scenario.vm, source });
+  })
   : [])));
 // The fixture whose file is at this path on a machine, or null.
 export const fixtureAt = (vmId, path) => FIXTURES.find((entry) => entry.vm === vmId && entry.path === path) || null;

@@ -40,9 +40,10 @@ import { PUZZLES } from '../data/puzzles.js';
 import { createVmWindow, createFirmware } from '../ui/windows-ui.js';
 import { mountWinbowsDesktop, mountParrotDesktop, mountUbuntuDesktop, mountUbuntuServer, mountSerialConsole, shutdownScreen } from '../ui/guest-desktop.js';
 import { readVms, writeVms, readVmFiles, writeVmFiles, vmFilesFit } from '../ui/vm-session.js';
-import { observe } from '../features/mission-engine.js';
-import { missionFlags, addMissionFlags, unlockGuests, scenarioFlags, addEvidence, setFixture } from '../ui/lab-progress.js';
+import { observe, objectiveSeat, rewardKeys } from '../features/mission-engine.js';
+import { missionFlags, addMissionFlags, unlockGuests, scenarioFlags, addEvidence, setFixture, progressChanged } from '../ui/lab-progress.js';
 import { stateOf as scenarioStateOf } from '../features/scenario.js';
+import { clickEvent, CLICK_DELAY_MS } from '../features/hookline.js';
 
 let stage = null; // the lab page's stage element, once mounted
 let desk = null; // where the VM windows live
@@ -91,8 +92,11 @@ function reportResult(event) {
   // (lab-restore apply), so the result carries the target's state just after it.
   if (Array.isArray(event.evidence) && event.evidence.length) addEvidence(event.evidence);
   if (event.effect) setFixture(event.effect.vm, event.effect.fixture, event.effect.value);
+  for (const change of Array.isArray(event.effects) ? event.effects : []) setFixture(change.vm, change.fixture, change.value);
   const target = typeof event.target === 'string' ? event.target : event.seat;
   const result = observe(missionFlags(), { ...event, state: scenarioStateOf(target, scenarioFlags()) }, { scenario: scenarioFlags(), hasFile, files: filesIn });
+  // The lure may have just arrived (Gone phishing's scripted click).
+  armClick();
   if (!result.flags.length) return;
   addMissionFlags(result.flags);
   const con = consoles.get(event.seat);
@@ -100,30 +104,59 @@ function reportResult(event) {
     if (con && con.desktop && con.desktop.notify) con.desktop.notify(text);
   };
   // A step played on another machine (Blue 1: web01's console, parrot01) is also told on
-  // the mission's own desk, where its Tickets app is; web01 has no desktop to show it.
-  const tellDesk = (mission, text) => {
-    const desk = mission.seat !== event.seat ? consoles.get(mission.seat) : null;
+  // the step's own desk, where its Tickets app is (its act's seat in a two-act mission);
+  // web01 has no desktop to show it.
+  const tellSeat = (seat, text) => {
+    const desk = seat !== event.seat ? consoles.get(seat) : null;
     if (desk && desk.desktop && desk.desktop.notify) desk.desktop.notify(text);
   };
   for (const { mission, objective } of result.completed) {
     const text = `Ticket #${mission.ticket}: ${objective.text.replace(/\.$/, '')}: done`;
     notify(text);
-    tellDesk(mission, text);
+    tellSeat(objectiveSeat(mission, objective), text);
   }
   // A step's questions just opened (Blue 1): say so where its Tickets app is, and on the
   // machine where the step was played (B8's check runs on parrot01).
-  for (const { mission } of result.asked) {
+  for (const { mission, objective } of result.asked) {
+    const seat = objectiveSeat(mission, objective);
     const text = `Ticket #${mission.ticket}: new questions in Tickets`;
-    tellDesk(mission, text);
-    notify(mission.seat === event.seat ? text : `${text} on ${mission.seat}`);
+    tellSeat(seat, text);
+    notify(seat === event.seat ? text : `${text} on ${seat}`);
+  }
+  // An act just finished (two-act missions): the next act waits on its own seat.
+  for (const { mission, act, next } of result.acts) {
+    if (!next) continue;
+    const number = (entry) => mission.acts.indexOf(entry) + 1;
+    const text = `Ticket #${mission.ticket}: Act ${number(act)} done. Act ${number(next)} is waiting in Tickets on ${next.seat}.`;
+    notify(text);
+    tellSeat(next.seat, text);
   }
   if (result.unlocks.length) unlockGuests(result.unlocks);
   for (const mission of result.finished) {
-    const key = result.unlocks.includes(mission.reward && mission.reward.unlock) ? ` Key for ${mission.reward.unlock} granted.` : '';
+    const keys = rewardKeys(mission).filter((id) => result.unlocks.includes(id));
+    const key = keys.length ? ` Key${keys.length > 1 ? 's' : ''} for ${keys.join(', ')} granted.` : '';
     notify(`Ticket #${mission.ticket} resolved.${key}`);
   }
   refreshGuests([]);
 }
+// Gone phishing's scripted click (features/hookline.js clickEvent): once the lure is in
+// ws01's inbox and ws01 is on, the employee clicks after a short wait. One timer at most;
+// it is cleared when the lab is left (stopEffects) and re-armed by the next result or by
+// ws01 powering on. The click is reported as ws01's own result, so its evidence lands in
+// router01's log and the red team's desk hears about it.
+let clickTimer = 0;
+function armClick() {
+  if (clickTimer || !stage || !clickEvent(scenarioFlags(), (id) => windows.has(id))) return;
+  clickTimer = window.setTimeout(() => {
+    clickTimer = 0;
+    const event = clickEvent(scenarioFlags(), (id) => windows.has(id));
+    if (!event || !stage) return;
+    reportResult(event);
+    const red = consoles.get('ubuntu-red');
+    if (red && red.desktop && red.desktop.notify) red.desktop.notify(event.effects.length ? 'hookline: analyst clicked the link and signed in (password not shown)' : 'hookline: analyst clicked, but the link no longer resolves');
+  }, CLICK_DELAY_MS);
+}
+
 // A shell line's results, one per command that ran (a ; or && line reports each).
 function reportCommands(results) {
   for (const result of Array.isArray(results) ? results : []) reportResult(result);
@@ -442,6 +475,8 @@ export function stopGuest(id = front) {
   focusOrder = focusOrder.filter((other) => other !== id);
   if (front === id) front = nextFront(id);
   settle();
+  // Tickets on the other VMs: a step that needs this VM now says it is powered off.
+  progressChanged();
   return true;
 }
 
@@ -619,6 +654,8 @@ export function mountLab(host, { runCommand = () => {}, unlocked: readUnlocked =
   }
 
   window.addEventListener('pagehide', onLeave);
+  // A click still due from before (the lure delivered, ws01 resumed on).
+  armClick();
 }
 
 function onLeave() {
@@ -655,8 +692,15 @@ export function unmountLab() {
 export function startGuest(id) {
   const vm = VMS.find((entry) => entry.id === id);
   if (!vm || !stage) return false;
-  if (!windows.has(id)) addWindow(vm);
+  const fresh = !windows.has(id);
+  if (fresh) addWindow(vm);
   bringFront(id);
+  // A step that waits for this VM (objective.needs) stops saying it is powered off, and
+  // the scripted click may now be due (ws01 on).
+  if (fresh) {
+    progressChanged();
+    armClick();
+  }
   return true;
 }
 
@@ -734,4 +778,6 @@ function unscramble(node, word) {
 function stopEffects() {
   for (const timer of timers) window.clearInterval(timer);
   timers.clear();
+  window.clearTimeout(clickTimer);
+  clickTimer = 0;
 }

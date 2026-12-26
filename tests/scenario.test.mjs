@@ -29,11 +29,11 @@ const textOf = (result) => result.lines.map((line) => line.text);
 test('scenario IDs are a fixed, unique, storable allowlist', () => {
   assert.equal(new Set(SCENARIO_IDS).size, SCENARIO_IDS.length);
   for (const id of SCENARIO_IDS) {
-    assert.match(id, /^[es]-web01-[A-Za-z0-9-]+$/);
+    assert.match(id, /^[es]-(web01|mail01|router01|ubuntu-red)-[A-Za-z0-9-]+$/);
     assert.ok(id.length <= LIMITS.identifierLength);
   }
-  // web01 never leaves evidence on itself.
-  assert.ok(!EVIDENCE_IDS.some((id) => id.endsWith('-web01')));
+  // No scenario machine leaves evidence on itself.
+  for (const vm of ['web01', 'mail01', 'router01']) assert.ok(!EVIDENCE_IDS.some((id) => id.startsWith(`e-${vm}-`) && id.endsWith(`-${vm}`)), vm);
   for (const id of ['e-web01-http-parrot01', 'e-web01-maintenance-page-parrot01', 'e-web01-ssh-existing-denied-admin-parrot01',
     'e-web01-ssh-invalid-denied-operator-parrot01', 'e-web01-status-before-parrot01', 'e-web01-status-after-parrot01',
     'e-web01-http-head-parrot01', 'e-web01-maintenance-restore-applied-parrot01']) assert.ok(EVIDENCE_IDS.includes(id), id);
@@ -41,8 +41,8 @@ test('scenario IDs are a fixed, unique, storable allowlist', () => {
   assert.ok(!EVIDENCE_IDS.includes('e-web01-ssh-existing-denied-operator-parrot01'));
   assert.ok(!EVIDENCE_IDS.includes('e-web01-ssh-invalid-denied-admin-parrot01'));
   // Red 2's two fixtures, then web01's firewall: one deny rule per other lab machine.
-  assert.deepEqual(STATE_IDS, ['s-web01-status-altered', 's-web01-publicRestore-disabled',
-    ...['ws01', 'parrot01', 'ubuntu-blue', 'ubuntu-red', 'dc01', 'router01', 'cam01'].map((vm) => `s-web01-deny-${vm}-on`)]);
+  assert.deepEqual(STATE_IDS.filter((id) => id.startsWith('s-web01-')), ['s-web01-status-altered', 's-web01-publicRestore-disabled',
+    ...['ws01', 'parrot01', 'ubuntu-blue', 'ubuntu-red', 'dc01', 'mail01', 'router01', 'cam01'].map((vm) => `s-web01-deny-${vm}-on`)]);
   assert.equal(ACCOUNTS.filter((name) => name === 'root').length, 1);
 });
 
