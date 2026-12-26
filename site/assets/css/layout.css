@@ -303,15 +303,149 @@ body {
   margin-inline: auto;
 }
 
+/* The name as a gold plate on the board (owner pick, December 26, 2026): waffle-gold
+   lettering between two traces of the circuit background's gold copper, each running from
+   a via in to a pad beside the name. A pulse runs in along each trace in turn and the name
+   glows as it lands (motion below, reduced motion leaves it still). The traces sit out on
+   narrow modules, where they would only be stubs. */
 .identity-name {
+  --trace-gold: rgb(232 180 91 / 0.5); /* bg-circuit.js INK.gold, as its gold copper */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.1rem;
   margin-bottom: var(--space-2);
   text-align: center; /* name and role centred over the summary (owner request) */
-  letter-spacing: 0.02em;
+  letter-spacing: 0.05em;
 }
 
+.identity-name::before,
+.identity-name::after {
+  content: "";
+  flex: 1 1 0;
+  max-width: 13rem;
+  height: 0.8rem;
+  background:
+    /* the pulse, a bright core in its own soft glow, parked past the via until it runs */
+    linear-gradient(90deg, transparent, #ffe6a8 70%, transparent) -3rem 50% / 3rem 2px no-repeat,
+    radial-gradient(closest-side, rgb(255 196 80 / 0.5), transparent) -3rem 50% / 3rem 0.7rem no-repeat,
+    /* the via at the outer end, the pad beside the name, and the trace between them */
+    radial-gradient(circle, transparent 0 2.5px, var(--trace-gold) 3px 5px, transparent 5.5px) 0 50% / 0.8rem 0.8rem no-repeat,
+    linear-gradient(var(--trace-gold), var(--trace-gold)) 100% 50% / 0.3rem 0.55rem no-repeat,
+    linear-gradient(var(--trace-gold), var(--trace-gold)) 0.7rem 50% / calc(100% - 1rem) 2px no-repeat;
+}
+
+/* The right trace is the left one mirrored: its via sits outside and its pulse runs in. */
+.identity-name::after {
+  transform: scaleX(-1);
+}
+
+.identity-name-text {
+  color: var(--color-brand);
+  filter: drop-shadow(0 0 0.6rem rgb(245 164 0 / 0.22));
+}
+
+/* Brushed gold, light at the top: the gradient shows through the letters. */
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  .identity-name-text {
+    background: linear-gradient(180deg, #ffe08f 0%, #ffbf3a 40%, var(--color-brand) 62%, #c98500 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+/* The board's own print colour, a muted off-white (owner pick for its part labels). */
 .identity-role {
-  color: var(--color-text-muted);
+  color: #adb1af;
   text-align: center;
+}
+
+/* The bar between the two halves shows as a small gold via; the bar itself stays in the
+   text, so copying the line or reading it aloud is unchanged. */
+.identity-role-sep {
+  position: relative;
+  display: inline-block;
+  width: 1.8em;
+  color: transparent;
+}
+
+.identity-role-sep::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0.5em;
+  height: 0.5em;
+  margin: -0.25em 0 0 -0.25em;
+  border: 2px solid rgb(245 164 0 / 0.7);
+  border-radius: 50%;
+}
+
+/* Narrow modules (phones, and narrow windows): no trace stubs, and the role sits on two
+   lines without the via, instead of wrapping with the via hanging off the first line. */
+@container (max-width: 37rem) {
+  .identity-name::before,
+  .identity-name::after,
+  .identity-role-sep {
+    display: none;
+  }
+
+  .identity-role-part {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .identity-name::before,
+  .identity-name::after {
+    animation: name-trace 7s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  .identity-name::after {
+    animation-delay: -3.5s;
+  }
+
+  /* Half the trace cycle: it peaks as each pulse reaches the pad. */
+  .identity-name-text {
+    animation: name-glow 3.5s ease-out infinite;
+  }
+}
+
+@keyframes name-trace {
+  0% { background-position: -3rem 50%, -3rem 50%, 0 50%, 100% 50%, 0.7rem 50%; }
+  22%, 100% { background-position: calc(100% + 3rem) 50%, calc(100% + 3rem) 50%, 0 50%, 100% 50%, 0.7rem 50%; }
+}
+
+@keyframes name-glow {
+  0%, 36% { filter: drop-shadow(0 0 0.6rem rgb(245 164 0 / 0.22)); }
+  45% { filter: drop-shadow(0 0 1.2rem rgb(255 196 70 / 0.7)); }
+  100% { filter: drop-shadow(0 0 0.6rem rgb(245 164 0 / 0.22)); }
+}
+
+/* Gold through the letters needs backgrounds, which printing and forced colors drop:
+   there the name falls back to plain text, without the glow. */
+@media print {
+  .identity-name-text {
+    background: none;
+    color: var(--color-brand);
+    filter: none;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .identity-name-text {
+    background: none;
+    color: CanvasText;
+    filter: none;
+    animation: none;
+  }
+
+  /* Forced colors paint the hidden bar, so it stands in for the via. */
+  .identity-role-sep::after {
+    display: none;
+  }
 }
 
 .identity-summary {
