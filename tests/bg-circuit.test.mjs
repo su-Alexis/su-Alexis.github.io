@@ -4,8 +4,8 @@
 // requests, October 14, 2026: the board has to read as a real routed circuit).
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planBoard, heartIsOpen } from '../site/assets/js/ui/circuit-layout.js';
-import { isNet, kindOf, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
+import { planBoard } from '../site/assets/js/ui/circuit-layout.js';
+import { isNet, heartIsOpen, kindOf, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
 import { makeTraffic, makeAmbient, makeLights, makeLeds, makeCodes, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set

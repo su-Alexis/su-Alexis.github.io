@@ -2,7 +2,7 @@
 // parts, the copper, the router, what is printed on it, and the kinds of board there are.
 // ui/circuit-layout.js puts a board together from these and ui/bg-circuit.js draws it. Nothing here touches the page. (Split from
 // circuit-layout.js on December 25, 2026, to keep each file under the publish check's size
-// limit; the print and the kinds followed on December 26.)
+// limit; the print, the sizes and the kinds followed on December 26.)
 
 export const CELL = 10; // grid pitch, px: trace spacing and pin pitch
 const ROUTE_STEPS = 6000; // A* expansions per trace
@@ -737,6 +737,203 @@ export function outline(part) {
   }
   const grow = hasBody(part) && part.x1 > part.x0 && part.y1 > part.y0 ? 0 : CELL * 0.6;
   return [part.x0 * CELL - grow, part.y0 * CELL - grow, (part.x1 - part.x0) * CELL + grow * 2, (part.y1 - part.y0) * CELL + grow * 2];
+}
+
+// ---------- What they measure, and what is printed on them ----------
+
+// Copper widths, px (owner request, December 24, 2026). On real boards the copper that
+// carries the current is 3 to 10 times as wide as a signal line; ours was all one width.
+export const SIGNAL = 1.2;
+export const COPPER = Object.freeze({
+  battery: 2, // the coin cell's line
+  decoupling: 2.6, // to and from the capacitors
+  supply: 4.5, // the power connector's lines, and each phase's way down to the power plane
+  phase: 8, // transistor to coil to capacitor, where the most current runs
+});
+export const COIL_VALUES = ['R22', 'R33', 'R47', '1R0']; // printed on the power corner's coils (0.22 uH and so on)
+export const CAN_VALUES = ['330', '470', '560', '820']; // and on its can capacitors, uF
+export const FUSE_VALUES = ['10A', '15A', '20A']; // on the fuses behind the power connector
+export const SHUNT_VALUES = ['R002', 'R003', 'R005']; // and on the strip that measures the current, ohms
+// What may stand between the power connector and the phases, in the order real boards have
+// it, each with its body's length in cells along the current (powerCorner):
+//   fuse   one on each line
+//   diode  one on each line, so power plugged in backwards goes nowhere
+//   shunt  one metal strip across all the lines, to measure the current by
+export const INPUT_PARTS = Object.freeze({ fuse: 3, diode: 3, shunt: 2 });
+export const INPUTS = Object.freeze([['fuse', 'diode'], ['fuse', 'shunt'], ['fuse'], ['shunt']]);
+// The voltage regulators (regulators): what is printed on their coils, and the supply each
+// one makes, highest first, as a board brings them up.
+export const REGULATOR_COILS = ['1R5', '2R2', '3R3', '4R7'];
+export const RAILS = ['5V', '3V3', '2V5', '1V8', '1V2', '1V05'];
+export const REGULATOR_PITCH = 9; // cells from one to the next in their column
+export const REGULATOR_LONG = 21; // cells from its chip to the last via of its capacitors
+export const TWO_COLUMNS = 25000; // cells in view from which a board has a second lot of them
+export const FOLD_LEAST = 1.5; // the least difference in length worth folding a line for
+export const LANE_FOLD = 0.7; // how far a memory line folds to either side, at most, in its lane two cells wide
+export const MEMORY_HOSTS = ['SoC', 'FPGA', 'DSP', 'BMC', 'MCU']; // chips that have memory of their own beside them
+export const SERIES_SHARE = 0.6; // of the buses between chips with room for one: a row of series resistors
+export const BEADS = [2, 5]; // chips on a board with a ferrite bead on their supply
+// The board's own name plate, once a board. All invented. 4226 is a date code, week 42 of
+// 2026; the serial number is new on every boot. The owner approved the wording (December 24, 2026).
+export const PLATE = Object.freeze({ name: 'WAFF-MB1', revision: 'REV 4.2', date: '4226', cols: 13, rows: 5 });
+// Where it goes, in cells from the window's left and bottom edges (owner request, December
+// 24, 2026: always the bottom left). The bottom is just above where minimized shells wait
+// as title bars (taskSlot in ui/terminal-ui.js: up to 38 px).
+export const PLATE_AT = Object.freeze({ left: 3, bottom: 5 });
+// Kept free round it, in cells. The copper stops a cell short of any wire or part, so it
+// takes two for the plate to lie on solid copper with some to spare all round (owner
+// report, December 24, 2026: it hung over the copper's edge).
+export const PLATE_MARGIN = 2;
+
+// The connectors along the board's edge (portRow), in the order real boards wire them:
+// from the plug through a part right behind it, then on to the chip that runs it.
+//   pairs    data pairs (wirePairs), `wide` where there is room (Ethernet's four, HDMI's
+//            four; a slower port has two)
+//   deep     its body, in cells from the edge, to about the scale of MKb<3
+//   behind   D: a protection array, which takes the static off whatever is plugged in;
+//            T: the transformer that keeps the network cable apart from the board
+//   chip     the chip that runs it
+export const PORTS = Object.freeze({
+  USB: { pairs: 2, wide: 2, deep: 6, behind: 'D', thick: 2, chip: 'HUB' },
+  HDMI: { pairs: 2, wide: 4, deep: 5, behind: 'D', thick: 2, chip: 'GPU' },
+  LAN: { pairs: 2, wide: 4, deep: 7, behind: 'T', thick: 3, chip: 'NIC' },
+  DP: { pairs: 2, wide: 2, deep: 6, behind: 'D', thick: 2, chip: 'GPU' }, // DisplayPort, on a graphics card only
+});
+export const PORT_WIDTH = 8; // cells along the edge, enough for four pairs
+export const PORTS_REST = Object.freeze([30, 34]); // what a network and a USB port take up with their chips: along the edge, and in from it
+export const PAIR_PITCH = 2; // cells from one pair to the next: well over three times the gap inside one
+
+// The slots cards plug into (expansion; owner request, December 25, 2026): how long each one
+// is, in cells, and how many data pairs run to it, half of them out to the card and half
+// back. (A long slot wired for only four of its lanes is common on real boards.)
+export const SLOTS = Object.freeze({
+  'PCIE X16': { type: 'pcie', long: 44, pairs: 4 },
+  'PCIE X4': { type: 'pcie', long: 20, pairs: 4 },
+  'PCIE X1': { type: 'pcie', long: 12, pairs: 2 },
+  'M.2': { type: 'm2', long: 11, pairs: 4 },
+});
+export const SLOT_DEEP = 3; // cells across a slot
+export const SLOT_KEY = 6.5; // cells from the end of a PCIe slot to its notch: the short part is for power
+export const CARD_DEEP = 3; // and how far in from the edge a card's own gold contacts reach (cardEdge)
+// The first three of those are the 12 V ones: from the ends of them (they are 3 px wide, 5 px
+// apart, drawContacts in bg-circuit.js) to where their copper widens, in cells: u0, v0, u1, v1.
+export const SUPPLY_CONTACTS = Object.freeze([0.6, 0, 1.9, 2]);
+// The memory round a graphics card's GPU (cardEdge): cells a side, and how many lines to each.
+export const VRAM = Object.freeze({ size: 6, lines: 5 });
+// From that memory to a drive on the same card (planDrive), in cells: the solid copper round
+// the drive, and past it room for the lines from the GPU to the rest of the board.
+export const DRIVE_ROOM = 7;
+export const SLOT_HOSTS = ['SoC', 'FPGA', 'WAFF-1']; // chips that run them, if one of these names is left
+// The cards an M.2 socket takes, by how far off the post is that holds the far end down: the
+// name says how wide and how long the card is, in millimetres (22 by 30, 22 by 42), at 2 mm to
+// a cell. There is always a drive in it (plugIn; owner request, December 25, 2026: an empty
+// one looked odd), the shorter kind 42% of the time where either would fit.
+export const CARDS = Object.freeze([['2230', 15], ['2242', 21]]);
+export const DRIVE = 'WAFF-SSD 42GB'; // printed on it; invented, like the name plate
+export const RIBBONS = ['LCD', 'CAM', 'KBD']; // what a ribbon cable goes to (ribbon)
+// The main power plug (mainPower), pin by pin along its inner row: the supplies, each on a
+// copper area of its own, and between them the line that switches the supply on (PS_ON) and
+// the one that says it is steady (PWR_OK). The other row is all ground.
+export const MAIN_PINS = 12;
+export const MAIN_RAILS = Object.freeze([['3V3', 0, 3], ['5V', 6, 8], ['12V', 9, 11]]);
+export const FAN_NAMES = ['CPU_FAN', 'SYS_FAN1', 'SYS_FAN2']; // the fan by MKb<3 first
+export const CARD_FANS = ['FAN1', 'FAN2']; // a card has only its own
+export const COAX_NAMES = ['MAIN', 'AUX']; // a laptop's plugs for the antennas in its lid (radioGroup)
+// The audio corner (audioCorner), in cells: a jack's width along the edge and its depth, from
+// one jack to the next, and in from the edge where the capacitors' near pads, the sound chip
+// and the gap in the copper behind it come. `lines`: where each jack's left and right are,
+// `room`: from the jacks out to the gap's far side, `bridge`: the lines and copper over it.
+export const AUDIO = Object.freeze({ wide: 6, deep: 6, step: 8, lines: [1, 5], caps: 9, chip: 20, size: 8, gap: 31, room: 4, bridge: 5 });
+export const AUDIO_CAPS = ['100', '220']; // uF, on those capacitors
+// A control board's relay channels (relayBank), in cells. Along the edge: how wide one is, from
+// one to the next, and where in it its contacts' and its coil's lines run. In from the edge:
+// its terminals' body, and where each part of it stands, up to the transistor's far pins.
+export const RELAY = Object.freeze({ wide: 8, pitch: 11, contacts: [1, 4, 7], coil: [2, 6], terminal: 5, body: [11, 21], guard: 25, tell: 29, driver: [33, 35], gate: 5, source: 7 });
+export const RELAY_POLES = Object.freeze(['nc', 'com', 'no']); // its contacts in order: closed at rest, shared, open at rest
+export const RELAY_CHIP = 9; // cells a side of the chip that runs them all
+export const ADDRESS = (42).toString(2); // what its address switches are set to, one each: 101010
+
+// ---------- The nets ----------
+
+const OPEN_REACH = 4;
+// The parts beside MKb<3 (its memory and bridge) that reach too little of the board
+// without going through MKb<3, each with what it does reach: { part, reached }.
+export function shutIn({ chips, traces }) {
+  const hero = chips.find((part) => part.hero);
+  if (!hero || !hero.companions) return [];
+  return cutOff({ chips, traces }, hero.companions, new Set([hero, ...hero.companions]));
+}
+
+// The same for the chips that run the ports: what comes in by a port gets somewhere. (And for a
+// control board's GPU, which may have no port, only memory of its own: `linked`, graphicsUnit.)
+export const portsCutOff = ({ chips, traces }) => cutOff({ chips, traces }, chips.filter((part) => part.port || part.linked), new Set());
+
+// The ones of `group` that reach fewer than OPEN_REACH chips outside `ring` without going
+// through MKb<3.
+function cutOff({ chips, traces }, group, ring) {
+  const hero = chips.find((part) => part.hero);
+  const links = new Map();
+  // Logic only: small parts and the power corner do not carry the board's data onward.
+  for (const trace of traces) {
+    const { chip, end } = trace;
+    if (!isNet(trace) || chip === hero || end === hero) continue;
+    for (const [from, to] of [[chip, end], [end, chip]]) {
+      if (!links.has(from)) links.set(from, new Set());
+      links.get(from).add(to);
+    }
+  }
+  // Each one reaches at least OPEN_REACH other chips beyond the ring: a real network,
+  // not one lone part wired back to it (owner request, October 16, 2026).
+  const shut = [];
+  for (const part of group.filter((p) => chips.includes(p))) {
+    const seen = new Set([part]);
+    const queue = [part];
+    let beyond = 0;
+    while (queue.length && beyond < OPEN_REACH) {
+      for (const next of links.get(queue.shift()) || []) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+        if (!ring.has(next) && joins(next)) beyond += 1;
+      }
+    }
+    if (beyond < OPEN_REACH) shut.push({ part, reached: seen });
+  }
+  return shut;
+}
+
+// True when every part beside MKb<3 (its memory and bridge) reaches the rest of the
+// board without going through MKb<3: no closed loop round the processor (owner request,
+// October 15, 2026). Exported for tests; it uses no DOM.
+export function heartIsOpen(board) {
+  return shutIn(board).length === 0;
+}
+
+// MKb<3's wires (owner requests, October 15, 2026), by the side of the chip they leave
+// from: left always violet, top always teal, bottom always gold copper carrying only gold
+// (power) data, and the right a mix of all three, line by line in turn. The left and top
+// lines carry data in their own colour; the gold lines carry power.
+export function heroColours(hero, traces) {
+  if (!hero) return;
+  const pinOf = (trace) => (trace.chip === hero ? trace.points[0] : trace.points[trace.points.length - 1]);
+  const sideOf = ([x, y]) => (x < hero.x0 ? 'left' : x > hero.x1 ? 'right' : y < hero.y0 ? 'top' : 'bottom');
+  const FIXED = { left: 'violet', top: 'teal', bottom: 'gold' };
+  // The right side line by line, each taking the next of the three colours in turn from a
+  // random start (owner request, October 16, 2026), so all three always show there.
+  const MIX = shuffle(['violet', 'teal', 'gold']);
+  const right = traces
+    .filter((trace) => (trace.chip === hero || trace.end === hero) && sideOf(pinOf(trace)) === 'right')
+    .sort((a, b) => pinOf(a)[1] - pinOf(b)[1]);
+  const rightTone = new Map();
+  right.forEach((trace, i) => rightTone.set(trace, MIX[i % MIX.length]));
+  for (const trace of traces) {
+    if (trace.chip !== hero && trace.end !== hero) continue;
+    const side = sideOf(pinOf(trace));
+    const tone = FIXED[side] || rightTone.get(trace);
+    trace.tone = tone;
+    trace.signal = tone === 'gold' ? 'power' : 'data';
+    trace.heroSide = side; // for heroFlow
+  }
 }
 
 // ---------- The print ----------

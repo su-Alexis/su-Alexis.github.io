@@ -18,8 +18,8 @@ import { el } from '../utils/dom.js';
 import { startCanvas } from './canvas-bg.js';
 import { sessionStore, readJson, writeJson } from '../core/storage.js';
 import { SESSION_KEYS } from '../core/constants.js';
-import { COLORS, SIGNAL, COPPER, INPUT_PARTS, PLATE, planBoard } from './circuit-layout.js';
-import { CELL, rand, add, scale, dot, shuffle, isLogic, isNet, allPins, outline } from './circuit-parts.js';
+import { COLORS, planBoard } from './circuit-layout.js';
+import { CELL, rand, add, scale, dot, shuffle, isLogic, isNet, allPins, outline, SIGNAL, COPPER, INPUT_PARTS, PLATE } from './circuit-parts.js';
 
 // (planBoard is the only thing with a seed: what moves on the board is new every time.)
 const random = Math.random;
