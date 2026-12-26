@@ -4,8 +4,8 @@
 // requests, October 14, 2026: the board has to read as a real routed circuit).
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planBoard, heartIsOpen, kindOf, BOARD_KINDS } from '../site/assets/js/ui/circuit-layout.js';
-import { isNet } from '../site/assets/js/ui/circuit-parts.js';
+import { planBoard, heartIsOpen } from '../site/assets/js/ui/circuit-layout.js';
+import { isNet, kindOf, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
 import { makeTraffic, makeAmbient, makeLights, makeLeds, makeCodes, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set
@@ -1818,10 +1818,10 @@ test('each kind of board has only the parts that belong on it', () => {
     laptop: ['pcie', 'sata', 'atx', 'header', 'lan', 'antenna', 'digits', 'BMC', 'SWITCH', 'NIC', 'edge', 'dp', 'vram', 'jack', 'round'],
     server: ['hdmi', 'antenna', 'coax', 'ribbon', 'digits', 'SWITCH', 'RADIO', 'GPU', 'CODEC', 'edge', 'dp', 'vram', 'jack', 'round'],
     router: ['usb', 'hdmi', 'slot', 'sata', 'atx', 'fan', 'coax', 'ribbon', 'digits', 'BMC', 'GPU', 'CODEC', 'dp', 'vram', 'jack', 'round'],
-    control: ['pcie', 'atx', 'fan', 'antenna', 'coax', 'ribbon', 'digits', 'BMC', 'SWITCH', 'RADIO', 'CODEC', 'edge', 'dp', 'jack', 'round'],
+    control: ['atx', 'fan', 'antenna', 'coax', 'ribbon', 'BMC', 'SWITCH', 'RADIO', 'edge', 'dp'],
     graphics: ['usb', 'lan', 'pcie', 'sata', 'atx', 'antenna', 'coax', 'ribbon', 'digits', 'cell', 'button', 'BMC', 'SIO', 'SoC', 'SWITCH', 'NIC', 'RADIO', 'CODEC', 'PHY', 'HUB', 'CPU_FAN', 'jack', 'round'],
   };
-  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'], graphics: ['hdmi', 'dp', 'edge', 'vram', 'GPU', 'fan', 'm2'], control: ['lan', 'usb', 'hdmi', 'relay', 'terminal', 'dip', 'GPU', 'vram', 'm2'] };
+  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'], graphics: ['hdmi', 'dp', 'edge', 'vram', 'GPU', 'fan', 'm2'], control: ['lan', 'usb', 'hdmi', 'relay', 'terminal', 'dip', 'GPU', 'vram', 'm2', 'pcie', 'sata', 'digits', 'jack', 'CODEC', 'button', 'cell'] };
   for (const board of [...desktops, ...edgeBoards, ...narrowBoards]) for (const what of never[board.kind]) assert.ok(!has(board, what), `no ${what} on a ${board.kind}'s`);
   for (const [kind, odd] of [['server', /AUDIO|LPT/], ['router', /AUDIO|LPT|FPANEL|USB/], ['graphics', /AUDIO|LPT|FPANEL|USB|COM/], ['control', /AUDIO|LPT/]]) {
     for (const board of ofKind(kind)) for (const { text } of board.print.texts.filter((one) => /^J\d+ /.test(one.text))) assert.doesNotMatch(text, odd, `on a ${kind}'s`);
@@ -1831,6 +1831,26 @@ test('each kind of board has only the parts that belong on it', () => {
   for (const [kind, what] of [['laptop', 'RADIO'], ['router', 'RADIO'], ['server', 'BMC'], ['graphics', 'edge'], ['control', 'relay']]) {
     const list = ofKind(kind);
     assert.ok(list.length >= 8 && list.filter((board) => has(board, what)).length >= list.length * 0.8, `${what} on nearly every ${kind}'s`);
+  }
+});
+
+// (Owner request, December 26, 2026: "for desktop resolutions we want every component to always
+// spawn so the board looks very natural", with exceptions for mobile. It was a matter of luck.)
+test('on a desktop\'s screen a control board always has every component there is for one', () => {
+  for (const [cols, rows] of [[192, 95], [192, 104], [256, 130], [307, 164], [344, 130]]) {
+    for (let i = 1; i <= 4; i += 1) {
+      const seed = SEED * 100 + i; // others for each BOARD_SEED
+      const board = planBoard(cols, rows + 13, Math.min(40, Math.round((cols * rows) / 650)), seed, { cols, rows }, 'control');
+      const where = `${cols}x${rows}, seed ${seed}`;
+      const lacks = EVERY.filter((what) => !board.chips.some((part) => part.label === what || part.type === what || part.kind === what || part[what]));
+      assert.deepEqual(lacks, [], where);
+      assert.ok(typed(board, 'relay').length === 4 && typed(board, 'reg').length >= 3, `four relays and a column of regulators, ${where}`);
+      assert.ok(heartIsOpen(board), `and still open round MKb<3, ${where}`);
+      // In view, not only on the part of the board past the window's edges.
+      for (const what of ['usb', 'hdmi', 'lan', 'sata', 'pcie', 'm2', 'jack', 'digits', 'relay', 'button', 'cell']) {
+        assert.ok(typed(board, what).some((part) => part.x1 <= cols && part.y1 <= rows), `${what} in view, ${where}`);
+      }
+    }
   }
 });
 
@@ -1973,8 +1993,8 @@ test('a server has a light for each voltage its regulators make, always on, with
   assert.ok(found >= 6, `on most (${found})`);
 });
 
-test('a desktop\'s display counts through the boot codes as word of each comes in, and stays at 42', () => {
-  for (const board of ofKind('desktop').slice(0, 4)) {
+test('a display counts through the boot codes as word of each comes in, and stays at 42', () => {
+  for (const board of [...ofKind('desktop').slice(0, 3), ...ofKind('control').slice(0, 3)]) {
     const [display] = typed(board, 'digits');
     if (!display) continue;
     const lines = board.traces.filter((t) => t.end === display);
@@ -2005,10 +2025,10 @@ test('a desktop\'s display counts through the boot codes as word of each comes i
 // ---------- Sound, the drive's light and the buttons ----------
 
 // Stage 11 (owner go, December 26, 2026).
-test('a desktop\'s sound has copper of its own, which only its chip\'s lines cross into, over one bridge', () => {
+test('the board\'s sound has copper of its own, which only its chip\'s lines cross into, over one bridge', () => {
   let found = 0;
   let able = 0;
-  for (const board of [...desktops, ...edgeBoards].filter(({ kind }) => kind === 'desktop')) {
+  for (const board of [...desktops, ...edgeBoards].filter(({ kind }) => ['desktop', 'control'].includes(kind))) {
     const { where = 'desktop' } = board;
     if (!board.cols || board.cols === 192) able += 1;
     const jacks = typed(board, 'jack');

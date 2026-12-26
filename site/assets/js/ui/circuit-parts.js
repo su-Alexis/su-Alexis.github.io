@@ -1,8 +1,8 @@
 // What the circuit board background's boards are made of: the grid they are laid out on, the
-// parts, the copper, the router, and what is printed on it. ui/circuit-layout.js puts a board
-// together from these and ui/bg-circuit.js draws it. Nothing here touches the page. (Split from
+// parts, the copper, the router, what is printed on it, and the kinds of board there are.
+// ui/circuit-layout.js puts a board together from these and ui/bg-circuit.js draws it. Nothing here touches the page. (Split from
 // circuit-layout.js on December 25, 2026, to keep each file under the publish check's size
-// limit; the print followed on December 26.)
+// limit; the print and the kinds followed on December 26.)
 
 export const CELL = 10; // grid pitch, px: trace spacing and pin pitch
 const ROUTE_STEPS = 6000; // A* expansions per trace
@@ -1031,3 +1031,70 @@ export function printBoard(grid, { chips, traces, holes, vias, reserved, plate, 
     plate: plate && { ...plate, serial: `S/N ${digits(4)}-${digits(4)}`, bars: Array.from({ length: 40 }, () => randInt(1, 3)) },
   };
 }
+
+// ---------- The kinds of board ----------
+
+// Quad chips' names, each used once a board; after that they are numbered like the rest
+// (U12). Ten of them came with the board review (owner request, December 24, 2026): chips
+// real boards carry that this one never named (SIO is the super I/O, BMC the remote
+// management controller, CPLD the power-up sequencer). As on real boards, the work-horses
+// take the large packages, the helpers the small ones, and only chips that boards carry
+// several of make up the repeated block.
+export const BIG_NAMES = ['SoC', 'NIC', 'FPGA', 'WAFF-1', 'DSP', 'GPU', 'MCU', 'SIO', 'BMC'];
+// The kinds of board (owner go, December 25, 2026): each boot picks one (SHARES), so that only
+// parts that really occur together share a board. MKb<3, its memory, its PCH and the power
+// corner are on all of them, by their own rules. A phone's board has room for no more than it
+// always had, and is of no kind.
+//   ports    along the edge (portRow), the first of them first where there is no room for all;
+//            `mixed`: in any order
+//   hub      the chip that several network ports share (portHub)
+//   without  names of chips and of pin headers that kind of board has no use for
+//   headers  rows of pins by the edges, least and most, and `pinned`, the share of the other
+//            parts that are pin headers: a laptop is too thin for them
+//   fans     how many plugs for them, at most
+//   card     a card that plugs into another board (cardEdge): gold contacts on one edge in
+//            place of slots, no coin cell and no reset button, as the board it goes in has those
+export const KINDS = Object.freeze({
+  desktop: { ports: ['USB', 'HDMI', 'LAN'], mixed: true, without: ['BMC'], headers: [1, 3], pinned: 0.18, fans: 3 },
+  laptop: { ports: ['USB', 'HDMI'], mixed: true, without: ['BMC', 'FPGA', 'NIC'], headers: [0, 0], pinned: 0, fans: 1 },
+  server: { ports: ['LAN', 'LAN', 'USB'], hub: 'NIC', without: ['CODEC', 'GPU', 'DSP', 'LPT', 'AUDIO', 'F_AUDIO'], headers: [1, 3], pinned: 0.18, fans: 3 },
+  router: { ports: ['LAN', 'LAN', 'LAN'], hub: 'SWITCH', without: ['CODEC', 'GPU', 'SIO', 'BMC', 'NIC', 'LPT', 'AUDIO', 'F_AUDIO', 'FPANEL', 'USB2', 'USB3'], headers: [1, 2], pinned: 0.12, fans: 0 },
+  // (Owner go for the next stage, December 25, 2026.)
+  graphics: { ports: ['HDMI'], card: true, without: ['BMC', 'SIO', 'NIC', 'FPGA', 'SoC', 'DSP', 'TPM', 'HSM', 'CODEC', 'RTC', 'EMMC', 'PHY', 'HUB', 'LPT', 'AUDIO', 'F_AUDIO', 'FPANEL', 'USB2', 'USB3', 'COM1', 'COM2'], headers: [0, 1], pinned: 0.06, fans: 2 },
+  // The computer in a machine's control cabinet, which switches motors and lamps (relayBank).
+  // (Owner go for the next stage, December 26, 2026.) It has no fan: dust would kill it, and no
+  // PC's main power plug: its 24 volts come in by the power corner. Its GPU
+  // is always the one graphicsUnit lays, so no other chip may take the name.
+  control: { ports: ['LAN', 'USB'], mixed: true, without: ['BMC', 'GPU', 'CODEC', 'LPT', 'AUDIO', 'F_AUDIO', 'USB3'], headers: [1, 2], pinned: 0.18, fans: 0 },
+});
+export const BOARD_KINDS = Object.freeze(Object.keys(KINDS));
+// What a control board has every time on a desktop's screen, by its label or else its type
+// (owner request, December 26, 2026: "every component to always spawn so the board looks very
+// natural", with exceptions for smaller screens). An industrial board really can have all of
+// these. planBoard lays another one out where any of them found no room.
+export const EVERY = Object.freeze([
+  'HDMI', 'USB', 'LAN', 'GPU', 'HUB', 'NIC', 'MCU', 'ADDR', 'relay', 'PWM', 'fuse', 'diode', 'shunt', 'reg', 'CR2032', 'BIOS', 'RST', 'CODE',
+  'M.2', 'pcie', 'SATA1', 'HBA', 'OUT', 'MIC', 'CODEC', 'header', 'SoC', 'FPGA', 'WAFF-1', 'SIO',
+  'memory', 'bulk', 'TPM', 'ROM', 'HSM', 'PMIC', 'EMMC', 'CLKGEN', 'CPLD', 'RTC',
+  'PHY', 'ADC', 'RETIMER', 'DSP', // (but on the smallest, which may do without these)
+]);
+export const SPARE_NAMES = 4; // how many of them those are
+// How often each comes up. Every time a control board (owner request, December 26, 2026: "it
+// looks too good"), an exception to the 42% rule. The other kinds still work and are tested, and
+// any of them comes back by giving it a share here; it was desktop 0.42 and the rest evenly.
+const SHARES = Object.freeze({ control: 1 });
+export function pickKind() {
+  let roll = random();
+  for (const [kind, share] of Object.entries(SHARES)) {
+    roll -= share;
+    if (roll < 0) return kind;
+  }
+  return 'control';
+}
+// The kind of board a seed gives, for the tests.
+export function kindOf(seed) {
+  useSeed(seed);
+  try { return pickKind(); } finally { useSeed(null); }
+}
+export const SMALL_NAMES = ['TPM', 'ROM', 'HSM', 'PMIC', 'CODEC', 'EMMC', 'CLKGEN', 'CPLD', 'RTC'];
+export const BLOCK_NAMES = ['PHY', 'HUB', 'ADC', 'RETIMER'];
