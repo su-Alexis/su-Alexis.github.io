@@ -52,7 +52,7 @@ import {
   same, turn90, shuffle, makeGrid, makeChip, ON_SUPPLY, isLogic, isNet, joins, makeBga, makePower, boxOf, makeArea,
   lengthOf, foldLine, makeHeader, makePassive, makeBulk, makeCrystal, makeTube, centre, claimPart, spotIsFree, randomPart,
   makeRouter, claimTrace, layTrace, planBus, cellsOf, corners, makeAntenna, ANTENNA, numberParts, printBoard,
-  shutIn, portsCutOff, heroColours, KINDS, pickKind, EVERY, SPARE_NAMES, BIG_NAMES, SMALL_NAMES, BLOCK_NAMES,
+  shutIn, portsCutOff, heroColours, KINDS, pickKind, EVERY, SPARE_NAMES, openView, BIG_NAMES, SMALL_NAMES, BLOCK_NAMES,
   SIGNAL, COPPER, COIL_VALUES, CAN_VALUES, FUSE_VALUES, SHUNT_VALUES, INPUT_PARTS, INPUTS,
   REGULATOR_COILS, RAILS, REGULATOR_PITCH, REGULATOR_LONG, TWO_COLUMNS, FOLD_LEAST, LANE_FOLD,
   MEMORY_HOSTS, SERIES_SHARE, BEADS, PLATE, PLATE_AT, PLATE_MARGIN, PORTS, PORT_WIDTH, PORTS_REST,
@@ -1364,6 +1364,18 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     return [];
   }
 
+  // The same where the page leaves the board in view (openView), or by an edge where there is
+  // no room for it there.
+  function inOpenView(w, h) {
+    for (const box of openView(seenCols, seenRows)) {
+      for (let tries = 0; tries < 400; tries += 1) {
+        const [x0, y0] = [randInt(box.x0 - 2, box.x1 + 3 - w), randInt(box.y0 - 2, box.y1 + 3 - h)];
+        if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 0)) return hold({ x0, y0, x1: x0 + w, y1: y0 + h });
+      }
+    }
+    return byEdge(w, h);
+  }
+
   // Keeps the free cells of a box for good: nothing else is laid there. Returns them.
   function hold({ x0, y0, x1, y1 }) {
     const cells = [];
@@ -1564,14 +1576,21 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   // 2026), as better desktop boards have, and industrial ones, which nobody may be near: by an
   // edge, where they can be read, on two slow lines from the chip that minds such things.
   // (What they show: makeCodes in bg-circuit.js.)
+  // A control board's goes where the page leaves the board in view if there is any room there
+  // (owner report, December 26, 2026: it was on every board, but nearly always behind a shell
+  // or the modules, so it was never seen).
   function codeDisplay() {
     const [w, h] = [6, 5];
     const spots = [];
-    for (let tries = 0; tries < 300; tries += 1) {
-      const [x0, y0] = [randInt(4, seenCols - w - 5), randInt(4, seenRows - h - 5)];
-      if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 3)) spots.push({ x0, y0, off: Math.min(x0, y0, seenCols - x0 - w, seenRows - y0 - h) });
-    }
-    spots.sort((a, b) => a.off - b.off).slice(0, tight ? 60 : 12).some(({ x0, y0 }) => {
+    const look = (box, tries, shown) => {
+      for (let i = 0; i < tries; i += 1) {
+        const [x0, y0] = [randInt(box.x0, box.x1 - w), randInt(box.y0, box.y1 - h)];
+        if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 3)) spots.push({ x0, y0, shown, off: Math.min(x0, y0, seenCols - x0 - w, seenRows - y0 - h) });
+      }
+    };
+    if (kind === 'control') for (const box of openView(seenCols, seenRows)) look(box, 300, 0);
+    look({ x0: 4, y0: 4, x1: seenCols - 5, y1: seenRows - 5 }, 300, 1);
+    spots.sort((a, b) => a.shown - b.shown || a.off - b.off).slice(0, tight || kind === 'control' ? 60 : 12).some(({ x0, y0 }) => {
       const out = [0, y0 < seenRows / 2 ? 1 : -1]; // its pins on the side nearer the middle
       const y = out[1] > 0 ? y0 + h + 1 : y0 - 1;
       const pins = [[x0 + 2, y], [x0 + 4, y]];
@@ -2878,6 +2897,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   // A phone rarely has room for both of these; its power corner comes first.
   let power = null; // the middle of it
   let portsOnTop = null; // the edge the ports are on
+  const readable = tight ? inOpenView(12, 11) : []; // for the display, while there is a place to see it
   if (extras) {
     // A graphics card's end of the board goes first: it can only be in the one corner. In a
     // small window the power corner may then have no room, and that one matters more.
@@ -2897,9 +2917,12 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
       audioCorner(portsOnTop, row.reduce((sum, v) => sum + v, 0) / row.length);
     }
     if (tight) {
+      // (Off the gap round the sound corner, which is only kept for good once the holes are in.)
+      const gap = bare.flatMap(hold);
       edgeConnectors(1, portsOnTop);
       if (!packed) power = powerCorner();
       if (battery) battery();
+      for (const [x, y] of gap) grid.set(x, y, FREE);
     }
   }
   if (!phone) cornerHoles();
@@ -2931,7 +2954,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   const memory = () => { if (kind !== 'server' && !set.card && !parts.some((part) => part.memory)) memoryBus(); };
   if (phone) repeatedBlock();
   const edges = kind !== 'router' && !set.card; // is there any use for more of them on the edges?
-  const promised = tight ? [[13, 11], [11, 10]].map(([w, h]) => byEdge(w, h)) : []; // for the display and the button
+  const promised = tight ? [readable, byEdge(11, 10)] : []; // for the display and the button
   if (tight) {
     const [x0, y0] = (!small && openSpot(12, 12, 0)) || [-1, -1]; // and for the buzzer
     if (x0 > 0) promised.push(hold({ x0, y0, x1: x0 + 12, y1: y0 + 12 }));
@@ -3156,9 +3179,12 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   // What a control board should have at this size and does not. On a laptop's screen there is
   // room for a few of them only; a regulator every computer's board has, so that one counts most.
   const needs = kind !== 'control' || little ? [] : roomy ? EVERY.slice(0, small ? -SPARE_NAMES : undefined) : room >= 10000 ? ['reg', 'USB', 'LAN', 'M.2', 'RST'] : ['reg'];
+  // (A display nobody can see counts as missing, where there is a place for one to be seen.)
+  const spaces = kind === 'control' && roomy && !small ? openView(seenCols, seenRows) : [];
+  const hidden = spaces.length > 0 && !parts.some((part) => part.type === 'digits' && spaces.some((box) => part.x0 >= box.x0 && part.y0 >= box.y0 && part.x1 <= box.x1 && part.y1 <= box.y1));
   const missing = needs.filter((what) => !parts.some((part) => [part.label, part.type, part.kind].includes(what) || part[what]))
     .reduce((sum, what) => sum + (what === 'reg' ? NO_REGULATOR : 1), 0)
-    + (kind === 'control' && roomy && parts.filter((part) => part.type === 'reg').length < (small ? 2 : 3) ? 1 : 0);
+    + (kind === 'control' && roomy && parts.filter((part) => part.type === 'reg').length < (small ? 2 : 3) ? 1 : 0) + (hidden ? 1 : 0);
   yield {
     missing,
     hero: Boolean(cpu && cpu.hero),

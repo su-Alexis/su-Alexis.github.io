@@ -73,6 +73,7 @@ const GUEST_LINES = 3; // the most lines of a bus it takes
 const GUEST_SPEED = 340; // px a second: quicker than the rest, for the board to seem prompt
 const MAX_COMMANDS = 2; // on their way across the board at once
 const MAX_KEYS = 2; // keys waiting for the cable: faster typing than it carries runs together
+const MAX_KEY_WORDS = 10; // and on it at once, so that they leave the rest some room
 const GUEST_WAIT = 1.2; // seconds a word waits for its next bus to clear before it looks for a way round
 const GUEST_PATIENCE = 6; // and before it gives up
 const TAIL = 10; // dots in a pulse's tail
@@ -2316,7 +2317,10 @@ export function makeReactions(links, traffic, { visible = () => true } = {}) {
     const way = port && route(port, isChip, { back: true });
     return way ? way.reverse().map(({ link, forward }) => ({ link, forward: !forward })) : null;
   };
-  const picture = () => post('picture', outward(portOf('hdmi')), 2, 0.4);
+  // One at a time: a screen that changes again meanwhile shows it in the same one.
+  const picture = () => {
+    if (!words.some((word) => word.kind === 'picture')) post('picture', outward(portOf('hdmi')), 2, 0.4);
+  };
 
   return {
     words,
@@ -2332,12 +2336,13 @@ export function makeReactions(links, traffic, { visible = () => true } = {}) {
       if (!port) return;
       if (kind === 'command' && words.filter((word) => word.kind === 'command').length < MAX_COMMANDS) {
         post('command', inward(port), 3);
-        if (!words.some((word) => word.kind === 'picture')) picture();
+        picture();
       } else keys = Math.min(MAX_KEYS, keys + 1);
     },
     tick(dt, landed = []) {
       clock += dt;
-      if (keys && !words.some((word) => word.at === 0 && !word.sent && (word.kind === 'key' || word.kind === 'command'))) {
+      if (keys && words.filter((word) => word.kind === 'key').length < MAX_KEY_WORDS
+        && !words.some((word) => word.at === 0 && !word.sent && (word.kind === 'key' || word.kind === 'command'))) {
         keys -= 1;
         const port = portOf('usb');
         post('key', port && route(port, isChip), 1);

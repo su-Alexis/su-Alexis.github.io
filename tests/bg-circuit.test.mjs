@@ -4,8 +4,9 @@
 // requests, October 14, 2026: the board has to read as a real routed circuit).
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { planBoard } from '../site/assets/js/ui/circuit-layout.js';
-import { isNet, heartIsOpen, kindOf, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
+import { isNet, heartIsOpen, kindOf, openView, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
 import { startCircuit, makeTraffic, makeReactions, makeAmbient, makeLights, makeLeds, makeCodes, makeBeeper, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set
@@ -2352,6 +2353,30 @@ test('relays carry on as they were on the next page, and nonsense from storage i
   }
 });
 
+// (Owner report, December 26, 2026: "I haven't seen it for a while". It was on every board, but
+// behind a shell or the page's modules.)
+test('the boot code display is where the page leaves the board in view', () => {
+  for (const [cols, rows] of [[192, 95], [200, 100], [256, 135], [308, 164]]) {
+    const open = openView(cols, rows);
+    assert.ok(open.length > 0, `there is such a place, ${cols}x${rows}`);
+    for (let k = 1; k <= 3; k += 1) {
+      const board = planBoard(cols, rows + 13, 40, SEED * 50 + k, { cols, rows }, 'control');
+      const [display, ...more] = typed(board, 'digits');
+      assert.ok(display && !more.length, `one display, ${cols}x${rows}`);
+      assert.ok(open.some((box) => display.x0 >= box.x0 && display.y0 >= box.y0 && display.x1 <= box.x1 && display.y1 <= box.y1), `in the open at ${display.x0},${display.y0}, ${cols}x${rows}`);
+    }
+  }
+  // As measured on the page in a 2557x1352 window: tty1 and tty2 down to 920 px in the left
+  // margin (to 728), tty3 down to 566 in the right one, and the modules from 751 to 1791.
+  const [left, right] = openView(255, 135);
+  assert.ok(left.y0 >= 92 && left.y0 <= 96 && left.x1 <= 75 && left.x1 >= 70, JSON.stringify(left));
+  assert.ok(right.y0 >= 57 && right.y0 <= 60 && right.x0 >= 179 && right.x0 <= 182, JSON.stringify(right));
+  // openView copies these numbers. If one of them changes, it has to follow.
+  const [shells, theme] = ['js/ui/terminal-ui.js', 'css/theme.css'].map((file) => readFileSync(new URL(`../site/assets/${file}`, import.meta.url), 'utf8'));
+  for (const line of ['const SIDE_GAP = 8;', 'const STARTUP_SHELL_H = 430;', 'Math.round(half * 0.8)']) assert.ok(shells.includes(line), line);
+  assert.ok(theme.includes('--content-width: clamp(48rem, calc(100vw - 50rem), 68rem);'));
+});
+
 // (Owner request, December 26, 2026: a GPU on every one, after a boot that had none.)
 test('every control board has one GPU, with as much memory and as good a port as there is room for', () => {
   const sizes = [[307, 164, 4], [192, 95, 2], [154, 73, 0], [137, 63, 0], [118, 75, 0], [82, 111, 0], [96, 95, 0], [110, 70, 0], [80, 60, 0], [64, 95, 0], [58, 95, 0]];
@@ -2610,10 +2635,16 @@ const steps = (traffic, reactions, seconds, each = () => {}) => {
 const guestsOf = (traffic) => traffic.pulses.filter(({ transfer }) => transfer.guest);
 
 test('what a visitor does comes in at the right port and goes on over real nets', () => {
-  let answered = 0;
-  for (const board of controls.slice(0, 10)) {
+  let [answered, asked] = [0, 0];
+  for (const board of [...controls.slice(0, 10), ...fullControls.slice(-3)]) {
     const links = linksOf(board);
     const where = `${board.cols}x${board.rows}`;
+    // Is there any way over the nets from this port to MKb<3, but by its power lines?
+    const joined = (type) => {
+      const reached = new Set(board.chips.filter((part) => part.kind === 'port' && part.type === type));
+      for (const part of reached) for (const { a, b, lines } of links) if ((a === part || b === part) && lines[0].heroSide !== 'bottom') reached.add(a === part ? b : a);
+      return [...reached].some((part) => part.hero);
+    };
     for (const visit of ['key', 'command', 'page']) {
       const traffic = makeTraffic(links, { target: 0 });
       const reactions = makeReactions(links, traffic);
@@ -2643,11 +2674,13 @@ test('what a visitor does comes in at the right port and goes on over real nets'
         if (kind === 'picture') assert.equal(last.type, 'hdmi', where);
         if (kind === 'page') assert.equal(last.type, 'lan', `the request goes out, ${where}`);
         if (kind === 'answer') assert.ok(first.type === 'lan' && way[0].packets > sent.get('page')[0].packets, `and the longer answer comes in, ${where}`);
-        if (['command', 'answer'].includes(kind) && last.hero) answered += 1;
+        if (!['command', 'answer'].includes(kind)) continue;
+        if (joined(first.type)) asked += 1;
+        if (last.hero) answered += 1;
       }
     }
   }
-  assert.ok(answered >= 12, `most words reach MKb<3 (${answered} of 20)`);
+  assert.ok(asked >= 6 && answered >= asked * 0.8, `where there is a way to MKb<3 they get there (${answered} of ${asked})`);
 });
 
 test('a board with nobody there is not changed at all, and a busy visitor never floods it', () => {
@@ -2675,7 +2708,7 @@ test('a board with nobody there is not changed at all, and a busy visitor never 
       peak = Math.max(peak, guests);
       for (const { transfer } of traffic.pulses) if (!transfer.guest) used.add(transfer.link);
       const going = (kind) => reactions.words.filter((word) => word.kind === kind).length;
-      assert.ok(going('command') <= 2 && going('page') + going('answer') <= 1 && going('picture') <= 2 && going('key') <= 20, `few words at once (${going('key')} keys)`);
+      assert.ok(going('command') <= 2 && going('page') + going('answer') <= 1 && going('picture') <= 1 && going('key') <= 10, `few words at once (${going('key')} keys)`);
       const ways = new Map();
       for (const { trace, inward } of traffic.pulses) {
         assert.ok(!ways.has(trace) || ways.get(trace) === inward, 'one direction per wire');
