@@ -495,6 +495,8 @@ function bootScreen(vm, saved, resumed) {
     con.firmware = createFirmware({
       vm,
       reducedMotion,
+      // router01 is the lab's DHCP server: a network boot gets an address only while it runs.
+      dhcpServer: () => (vm.id !== 'router01' && windows.has('router01') ? VMS.find((entry) => entry.id === 'router01').ip : null),
       onDone: () => {
         con.firmware.node.remove();
         con.firmware.destroy();
