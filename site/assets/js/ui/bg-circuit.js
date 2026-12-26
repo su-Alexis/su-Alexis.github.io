@@ -1527,19 +1527,21 @@ function drawFrame(b, { pads, vias }) {
 // ones that make up each figure: a at the top, then clockwise, g across the middle.
 const SEGMENTS = Object.freeze({ a: [0, 0, 1, 0], b: [1, 0, 1, 1], c: [1, 1, 1, 2], d: [0, 2, 1, 2], e: [0, 1, 0, 2], f: [0, 0, 0, 1], g: [0, 1, 1, 1] });
 const FIGURES = Object.freeze({ 1: 'bc', 2: 'abged', 4: 'fgbc', 9: 'abcdfg', A: 'abcefg', B: 'cdefg', F: 'aefg' });
-const DIGIT = 13; // px across
+const DIGIT = 0.22; // of the display's width, each across
 function strokeDigits(b, part, code, ink, wide) {
   const [x, y, w, h] = outline(part);
+  const size = Math.round(w * DIGIT);
+  const gap = Math.round(w * 0.18); // between the two
   b.save();
   b.lineCap = 'butt';
   b.strokeStyle = ink;
-  b.lineWidth = wide;
+  b.lineWidth = wide * (size / 13);
   b.beginPath();
   [...code].forEach((figure, i) => {
-    const left = x + w / 2 + (i ? 5.5 : -5.5 - DIGIT);
-    const top = y + h / 2 - DIGIT;
+    const left = x + w / 2 + (i ? gap / 2 : -gap / 2 - size);
+    const top = y + h / 2 - size;
     for (const name of FIGURES[figure] || 'abcdefg') {
-      const [ax, ay, bx, by] = SEGMENTS[name].map((v) => v * DIGIT);
+      const [ax, ay, bx, by] = SEGMENTS[name].map((v) => v * size);
       // Cut back at both ends, so the segments stand apart as real ones do.
       const [dx, dy] = [Math.sign(bx - ax) * 2, Math.sign(by - ay) * 2];
       b.moveTo(left + ax + dx, top + ay + dy);

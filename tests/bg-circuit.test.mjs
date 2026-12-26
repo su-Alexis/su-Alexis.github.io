@@ -2366,6 +2366,17 @@ test('the boot code display is where the page leaves the board in view', () => {
       assert.ok(open.some((box) => display.x0 >= box.x0 && display.y0 >= box.y0 && display.x1 <= box.x1 && display.y1 <= box.y1), `in the open at ${display.x0},${display.y0}, ${cols}x${rows}`);
     }
   }
+  // A 1920x1080 screen at 125% (Windows scaling, or the browser's zoom) is a window of about
+  // 1536x730, and had none at all (owner report, the same day). There is no room for
+  // everything there, but nearly always for this.
+  for (const [cols, rows, least] of [[154, 73, 4], [154, 86, 5], [144, 80, 5]]) {
+    let shown = 0;
+    for (let k = 1; k <= 6; k += 1) {
+      const [display] = typed(planBoard(cols, rows, 16, SEED * 50 + k, { cols, rows }, 'control'), 'digits');
+      if (display && display.x0 > 0 && display.y0 > 0 && display.x1 < cols && display.y1 < rows) shown += 1;
+    }
+    assert.ok(shown >= least, `on ${shown} of 6, ${cols}x${rows}`);
+  }
   // As measured on the page in a 2557x1352 window: tty1 and tty2 down to 920 px in the left
   // margin (to 728), tty3 down to 566 in the right one, and the modules from 751 to 1791.
   const [left, right] = openView(255, 135);

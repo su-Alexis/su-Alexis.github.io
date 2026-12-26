@@ -86,6 +86,7 @@ const BIG_PACKAGE = 7; // cells a side
 const CLOCKED = new Set(['PCH', 'SoC', 'SWITCH', 'BMC', 'NIC', 'FPGA', 'DSP', 'GPU', 'MCU', 'PHY', 'CLKGEN', 'HUB', 'RTC', 'CODEC']);
 const CRYSTALS = [2, 4]; // clock sources on a board, the PCH's first
 const LED_GROUPS = [1, 3]; // rows of status lights on a board
+const DESK_COLS = 120; // a window this wide is a desktop's or a laptop's: the shells stand beside the page from 1280 px
 const TEST_POINTS = 0.1; // share of short stubs that end on a test pad, not a via
 
 // ---------- The board ----------
@@ -177,6 +178,9 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   // share the short edge, the ports have the long one, and each thing goes right after the last.
   const small = tight && (seenCols * seenRows < 17500 || Math.min(seenCols, seenRows) < 93);
   const packed = tight && (again || small);
+  // A smaller window that is still a desktop's (a 1920x1080 screen at 125 or 150%, say): no room
+  // there for everything, but its display is not to be missed (codeDisplay).
+  const scaled = kind === 'control' && !roomy && !phone && seenCols >= DESK_COLS;
   const bigNames = shuffle(BIG_NAMES.filter(suits));
   const smallNames = shuffle(SMALL_NAMES.filter(suits));
   const blockNames = shuffle(BLOCK_NAMES.filter(suits));
@@ -1364,16 +1368,21 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     return [];
   }
 
-  // The same where the page leaves the board in view (openView), or by an edge where there is
-  // no room for it there.
-  function inOpenView(w, h) {
-    for (const box of openView(seenCols, seenRows)) {
-      for (let tries = 0; tries < 400; tries += 1) {
-        const [x0, y0] = [randInt(box.x0 - 2, box.x1 + 3 - w), randInt(box.y0 - 2, box.y1 + 3 - h)];
-        if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 0)) return hold({ x0, y0, x1: x0 + w, y1: y0 + h });
+  // A place for the boot code display where the page leaves the board in view (openView), for the
+  // big one if there is room (codeDisplay), or else wherever there is some: by an edge, but in a
+  // smaller window away from those, which the ports and the power corner need.
+  function displayPlace() {
+    for (const [w, h] of room < 10000 ? [[12, 11]] : [[14, 13], [12, 11]]) {
+      for (const box of openView(seenCols, seenRows)) {
+        for (let tries = 0; tries < 400; tries += 1) {
+          const [x0, y0] = [randInt(box.x0 - 2, box.x1 + 3 - w), randInt(box.y0 - 2, box.y1 + 3 - h)];
+          if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 0)) return hold({ x0, y0, x1: x0 + w, y1: y0 + h });
+        }
       }
     }
-    return byEdge(w, h);
+    if (!scaled) return byEdge(14, 13);
+    const [x0, y0] = openSpot(12, 11, 0) || [-1, -1];
+    return x0 > 0 ? hold({ x0, y0, x1: x0 + 12, y1: y0 + 11 }) : [];
   }
 
   // Keeps the free cells of a box for good: nothing else is laid there. Returns them.
@@ -1578,22 +1587,27 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   // (What they show: makeCodes in bg-circuit.js.)
   // A control board's goes where the page leaves the board in view if there is any room there
   // (owner report, December 26, 2026: it was on every board, but nearly always behind a shell
-  // or the modules, so it was never seen).
+  // or the modules, so it was never seen), and is a bigger one where that fits, a real size too
+  // (the same day: it was in plain sight, and still not noticed).
   function codeDisplay() {
-    const [w, h] = [6, 5];
+    if (kind !== 'control') displayOf(6, 5);
+    else [[8, 7, true], [6, 5, true], [8, 7, false], [6, 5, false]].some((size) => displayOf(...size));
+  }
+  // One this big; `open`: only where the page leaves the board in view. True if it fits.
+  function displayOf(w, h, open = false) {
     const spots = [];
-    const look = (box, tries, shown) => {
+    const look = (box, tries) => {
       for (let i = 0; i < tries; i += 1) {
         const [x0, y0] = [randInt(box.x0, box.x1 - w), randInt(box.y0, box.y1 - h)];
-        if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 3)) spots.push({ x0, y0, shown, off: Math.min(x0, y0, seenCols - x0 - w, seenRows - y0 - h) });
+        if (spotIsFree(grid, x0, y0, x0 + w, y0 + h, 3)) spots.push({ x0, y0, off: Math.min(x0, y0, seenCols - x0 - w, seenRows - y0 - h) });
       }
     };
-    if (kind === 'control') for (const box of openView(seenCols, seenRows)) look(box, 300, 0);
-    look({ x0: 4, y0: 4, x1: seenCols - 5, y1: seenRows - 5 }, 300, 1);
-    spots.sort((a, b) => a.shown - b.shown || a.off - b.off).slice(0, tight || kind === 'control' ? 60 : 12).some(({ x0, y0 }) => {
+    if (open) for (const box of openView(seenCols, seenRows)) look(box, 300);
+    else look({ x0: 4, y0: 4, x1: seenCols - 5, y1: seenRows - 5 }, 300);
+    return spots.sort((a, b) => a.off - b.off).slice(0, tight || kind === 'control' ? 60 : 12).some(({ x0, y0 }) => {
       const out = [0, y0 < seenRows / 2 ? 1 : -1]; // its pins on the side nearer the middle
       const y = out[1] > 0 ? y0 + h + 1 : y0 - 1;
-      const pins = [[x0 + 2, y], [x0 + 4, y]];
+      const pins = [[x0 + w / 2 - 1, y], [x0 + w / 2 + 1, y]];
       const digits = { kind: 'passive', type: 'digits', x0, y0, x1: x0 + w, y1: y0 + h, sides: [{ out, pins }], label: '' };
       addPart(digits, 'CODE');
       if (minded(digits, pins.map((pin) => ({ pin, out, flow: 'drive' })))) return true;
@@ -2897,7 +2911,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   // A phone rarely has room for both of these; its power corner comes first.
   let power = null; // the middle of it
   let portsOnTop = null; // the edge the ports are on
-  const readable = tight ? inOpenView(12, 11) : []; // for the display, while there is a place to see it
+  let readable = tight ? displayPlace() : []; // for the display, while there is a place to see it
   if (extras) {
     // A graphics card's end of the board goes first: it can only be in the one corner. In a
     // small window the power corner may then have no room, and that one matters more.
@@ -2950,6 +2964,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   if (!roomy && radio) radio();
   if (!roomy && !phone && kind !== 'server') slots();
   if (!roomy && kind === 'control') graphicsUnit(); // there is always room for some kind of GPU, seldom for a drive
+  if (scaled && room >= PORT_ROOM) readable = displayPlace(); // (on a smaller one still, only what is left over)
   // (Servers and cards have theirs, and so has a control board whose GPU is the chip with it.)
   const memory = () => { if (kind !== 'server' && !set.card && !parts.some((part) => part.memory)) memoryBus(); };
   if (phone) repeatedBlock();
@@ -3135,7 +3150,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   if (!phone) {
     if (!set.card && !tight) buttons(kind === 'desktop' || kind === 'server');
     for (const plug of parts.filter((other) => other.minds)) minded(plug, plug.minds);
-    if (kind === 'desktop' || (kind === 'control' && roomy && !tight)) codeDisplay();
+    if (scaled) for (const [x, y] of readable) grid.set(x, y, FREE);
+    if (kind === 'desktop' || (kind === 'control' && roomy && !tight) || scaled) codeDisplay();
     if (kind === 'control' && !tight) {
       // On a small board, whatever there is still room for.
       for (const part of roomy ? [] : [...parts]) {
@@ -3178,7 +3194,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   const little = seenCols * seenRows < PORT_ROOM;
   // What a control board should have at this size and does not. On a laptop's screen there is
   // room for a few of them only; a regulator every computer's board has, so that one counts most.
-  const needs = kind !== 'control' || little ? [] : roomy ? EVERY.slice(0, small ? -SPARE_NAMES : undefined) : room >= 10000 ? ['reg', 'USB', 'LAN', 'M.2', 'RST'] : ['reg'];
+  const needs = kind !== 'control' || little ? [] : roomy ? EVERY.slice(0, small ? -SPARE_NAMES : undefined) : [...(room >= 10000 ? ['reg', 'USB', 'LAN', 'M.2', 'RST'] : ['reg']), ...(scaled ? ['CODE'] : [])];
   // (A display nobody can see counts as missing, where there is a place for one to be seen.)
   const spaces = kind === 'control' && roomy && !small ? openView(seenCols, seenRows) : [];
   const hidden = spaces.length > 0 && !parts.some((part) => part.type === 'digits' && spaces.some((box) => part.x0 >= box.x0 && part.y0 >= box.y0 && part.x1 <= box.x1 && part.y1 <= box.y1));
