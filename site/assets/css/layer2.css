@@ -6746,6 +6746,22 @@ button.ed-menu:focus-visible {
   background: rgba(108, 203, 95, 0.12);
 }
 
+/* One act of a two-act mission (purple missions, December 2026): a ruled section per act;
+   an act played on another VM is one muted line. */
+.tk-act {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.tk-act-name {
+  margin: 0 0 2px;
+  font-size: 1rem;
+  color: inherit;
+}
+
+.tk-act.is-elsewhere { opacity: 0.8; }
+
 .tk-report {
   padding-top: 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.18);
@@ -6796,6 +6812,7 @@ button.ed-menu:focus-visible {
 .ub-root .tk-locked,
 .ub-root .tk-report-error { color: #9c3a07; }
 .ub-root .tk-ask,
+.ub-root .tk-act,
 .ub-root .tk-report { border-top-color: rgba(0, 0, 0, 0.15); }
 .ub-root .tk-choice { border-color: #c0bfbc; background: #fff; color: #241f31; }
 /* Hints and ticks in a readable green on the white window (owner request, October 12,

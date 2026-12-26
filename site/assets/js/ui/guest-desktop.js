@@ -33,7 +33,7 @@ import { el } from '../utils/dom.js';
 import { children, nameOf, nodeAt, showPath, makeDir, saveFile, taskList, endTask } from '../features/guest-engine.js';
 import { createBrowser } from './guest-browser.js';
 import { createEditor } from './guest-editor.js';
-import { missionsFor, missionView, checkReport, askView, checkAsk } from '../features/mission-engine.js';
+import { missionsFor, missionView, checkReport, askView, checkAsk, waitingOn } from '../features/mission-engine.js';
 import { missionFlags, scenarioFlags, onProgress } from './lab-progress.js';
 
 // ---------- Shared pieces ----------
@@ -43,6 +43,9 @@ import { missionFlags, scenarioFlags, onProgress } from './lab-progress.js';
 // A step with questions (objective.ask, Blue 1) shows them under the step once its action
 // is done (seen): fixed choices from askView (worked out from the shared scenario trail),
 // checked with checkAsk, and only then sent as an 'answer' result for that step.
+// A two-act mission (mission.acts) shows on every act's seat: the act played here in full,
+// the others as one line each (where they are played, and whether they are open or done).
+// Steps belong to their act's seat, so hints and questions show only there.
 export function ticketsApp({ vm, guest, windows, life, changed, onEvent }) {
   const hintLevel = new Map(); // objective id -> how many hints are showing (this visit)
   const answers = new Map(); // Fixed choices only; drafts stay in this desktop instance.
@@ -167,6 +170,54 @@ export function ticketsApp({ vm, guest, windows, life, changed, onEvent }) {
       ...(view.done ? [] : [submit]), status,
     ]);
   }
+  // A mission's steps as a checklist, with tiered hints and, once a step's action is done,
+  // its questions. Steps played on another seat, or in an act not open yet, show no hints
+  // or questions here. A step whose VM is powered off says so (objective.needs).
+  function checklist(mission, view, objectives) {
+    const running = typeof guest.running === 'function' ? guest.running : () => true;
+    return el('ul', { className: 'tk-checklist' }, objectives.map((objective) => {
+      const here = objective.seat === vm.id && objective.actOpen;
+      const off = objective.done || !here || !view.open ? [] : waitingOn(objective, running);
+      const shown = hintLevel.get(objective.id) || 0;
+      const hint = el('button', { className: 'fm-button tk-hint', text: shown >= objective.hints.length ? 'No more hints' : 'Hint' });
+      control(`hint-${objective.id}`, hint);
+      hint.disabled = objective.done || !here || shown >= objective.hints.length;
+      hint.addEventListener('click', () => {
+        hintLevel.set(objective.id, shown + 1);
+        redrawTickets();
+      });
+      return el('li', { className: `tk-item${objective.done ? ' is-done' : ''}` }, [
+        el('span', { className: 'tk-box', text: objective.done ? '☑' : '☐', attrs: { 'aria-label': objective.done ? 'done' : 'to do' } }),
+        el('div', { className: 'tk-item-body' }, [
+          el('p', { className: 'tk-item-text', text: objective.text }),
+          ...(off.length ? [el('p', { className: 'tk-locked', text: `${off.join(' and ')} ${off.length > 1 ? 'are' : 'is'} powered off. Power ${off.length > 1 ? 'them' : 'it'} on from the hypervisor library.` })] : []),
+          ...(objective.done ? [] : objective.hints.slice(0, shown).map((text, i) => el('p', { className: 'tk-hint-text', text: `Hint ${i + 1}: ${text}` }))),
+          ...(objective.seen && !objective.done && view.open && here ? [askBody(mission, objective)] : []),
+          ...(objective.done && feedback.get(`${mission.id}/${objective.id}`)?.ok ? [el('p', { className: 'tk-correct', text: feedback.get(`${mission.id}/${objective.id}`).text, attrs: { role: 'status' } })] : []),
+        ]),
+        ...(objective.done || !here ? [] : [hint]),
+      ]);
+    }));
+  }
+  // One act of a two-act mission: in full on its own seat, else one line saying where it
+  // is played and how far it has got.
+  function actBody(mission, view, act, n) {
+    const before = n > 0 ? view.acts[n - 1] : null;
+    const state = act.done ? 'Done' : !act.open ? 'Not open yet' : `${act.stepsDone} of ${act.steps} step${act.steps === 1 ? '' : 's'} done`;
+    const name = `Act ${n + 1}: ${act.title}`;
+    const head = el('h3', { className: 'tk-act-name', text: name });
+    const where = el('p', { className: 'tk-head', text: `Played on ${act.seat}  ·  ${state}` });
+    if (act.seat !== vm.id) {
+      const line = act.done ? `Finished on ${act.seat}.` : act.open ? `Continue in Tickets on ${act.seat}.` : `Opens in Tickets on ${act.seat} once Act ${n} is done.`;
+      return el('section', { className: 'tk-act is-elsewhere', attrs: { 'aria-label': name } }, [head, where, el('p', { className: 'tk-text', text: line })]);
+    }
+    return el('section', { className: 'tk-act', attrs: { 'aria-label': name } }, [
+      head, where,
+      ...(!act.open && view.open && before ? [el('p', { className: 'tk-locked', text: `Opens once Act ${n} is done on ${before.seat}.` })] : []),
+      ...(Array.isArray(act.briefing) ? act.briefing.map((text) => el('p', { className: 'tk-text', text })) : []),
+      checklist(mission, view, view.objectives.filter((objective) => objective.act === act.id)),
+    ]);
+  }
   function ticketsBody() {
     controls = new Map();
     const flags = missionFlags();
@@ -199,26 +250,7 @@ export function ticketsApp({ vm, guest, windows, life, changed, onEvent }) {
         ...(!view.open ? [el('p', { className: 'tk-locked', text: 'Locked: complete the preceding ticket to unlock this one.' })] : []),
         el('h2', { className: 'tk-name', text: mission.title }),
         ...mission.briefing.map((text) => el('p', { className: 'tk-text', text })),
-        el('ul', { className: 'tk-checklist' }, view.objectives.map((objective) => {
-          const shown = hintLevel.get(objective.id) || 0;
-          const hint = el('button', { className: 'fm-button tk-hint', text: shown >= objective.hints.length ? 'No more hints' : 'Hint' });
-          control(`hint-${objective.id}`, hint);
-          hint.disabled = objective.done || shown >= objective.hints.length;
-          hint.addEventListener('click', () => {
-            hintLevel.set(objective.id, shown + 1);
-            redrawTickets();
-          });
-          return el('li', { className: `tk-item${objective.done ? ' is-done' : ''}` }, [
-            el('span', { className: 'tk-box', text: objective.done ? '☑' : '☐', attrs: { 'aria-label': objective.done ? 'done' : 'to do' } }),
-            el('div', { className: 'tk-item-body' }, [
-              el('p', { className: 'tk-item-text', text: objective.text }),
-              ...(objective.done ? [] : objective.hints.slice(0, shown).map((text, i) => el('p', { className: 'tk-hint-text', text: `Hint ${i + 1}: ${text}` }))),
-              ...(objective.seen && !objective.done && view.open ? [askBody(mission, objective)] : []),
-              ...(objective.done && feedback.get(`${mission.id}/${objective.id}`)?.ok ? [el('p', { className: 'tk-correct', text: feedback.get(`${mission.id}/${objective.id}`).text, attrs: { role: 'status' } })] : []),
-            ]),
-            ...(objective.done ? [] : [hint]),
-          ]);
-        })),
+        ...(view.acts ? view.acts.map((act, n) => actBody(mission, view, act, n)) : [checklist(mission, view, view.objectives)]),
         ...(mission.report ? [reportBody(mission, view)] : []),
         ...(view.done ? [el('p', { className: 'tk-closing', text: mission.closing })] : []),
       );

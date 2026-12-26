@@ -40,8 +40,8 @@ import { PUZZLES } from '../data/puzzles.js';
 import { createVmWindow, createFirmware } from '../ui/windows-ui.js';
 import { mountWinbowsDesktop, mountParrotDesktop, mountUbuntuDesktop, mountUbuntuServer, mountSerialConsole, shutdownScreen } from '../ui/guest-desktop.js';
 import { readVms, writeVms, readVmFiles, writeVmFiles, vmFilesFit } from '../ui/vm-session.js';
-import { observe } from '../features/mission-engine.js';
-import { missionFlags, addMissionFlags, unlockGuests, scenarioFlags, addEvidence, setFixture } from '../ui/lab-progress.js';
+import { observe, objectiveSeat } from '../features/mission-engine.js';
+import { missionFlags, addMissionFlags, unlockGuests, scenarioFlags, addEvidence, setFixture, progressChanged } from '../ui/lab-progress.js';
 import { stateOf as scenarioStateOf } from '../features/scenario.js';
 
 let stage = null; // the lab page's stage element, once mounted
@@ -100,22 +100,32 @@ function reportResult(event) {
     if (con && con.desktop && con.desktop.notify) con.desktop.notify(text);
   };
   // A step played on another machine (Blue 1: web01's console, parrot01) is also told on
-  // the mission's own desk, where its Tickets app is; web01 has no desktop to show it.
-  const tellDesk = (mission, text) => {
-    const desk = mission.seat !== event.seat ? consoles.get(mission.seat) : null;
+  // the step's own desk, where its Tickets app is (its act's seat in a two-act mission);
+  // web01 has no desktop to show it.
+  const tellSeat = (seat, text) => {
+    const desk = seat !== event.seat ? consoles.get(seat) : null;
     if (desk && desk.desktop && desk.desktop.notify) desk.desktop.notify(text);
   };
   for (const { mission, objective } of result.completed) {
     const text = `Ticket #${mission.ticket}: ${objective.text.replace(/\.$/, '')}: done`;
     notify(text);
-    tellDesk(mission, text);
+    tellSeat(objectiveSeat(mission, objective), text);
   }
   // A step's questions just opened (Blue 1): say so where its Tickets app is, and on the
   // machine where the step was played (B8's check runs on parrot01).
-  for (const { mission } of result.asked) {
+  for (const { mission, objective } of result.asked) {
+    const seat = objectiveSeat(mission, objective);
     const text = `Ticket #${mission.ticket}: new questions in Tickets`;
-    tellDesk(mission, text);
-    notify(mission.seat === event.seat ? text : `${text} on ${mission.seat}`);
+    tellSeat(seat, text);
+    notify(seat === event.seat ? text : `${text} on ${seat}`);
+  }
+  // An act just finished (two-act missions): the next act waits on its own seat.
+  for (const { mission, act, next } of result.acts) {
+    if (!next) continue;
+    const number = (entry) => mission.acts.indexOf(entry) + 1;
+    const text = `Ticket #${mission.ticket}: Act ${number(act)} done. Act ${number(next)} is waiting in Tickets on ${next.seat}.`;
+    notify(text);
+    tellSeat(next.seat, text);
   }
   if (result.unlocks.length) unlockGuests(result.unlocks);
   for (const mission of result.finished) {
@@ -442,6 +452,8 @@ export function stopGuest(id = front) {
   focusOrder = focusOrder.filter((other) => other !== id);
   if (front === id) front = nextFront(id);
   settle();
+  // Tickets on the other VMs: a step that needs this VM now says it is powered off.
+  progressChanged();
   return true;
 }
 
@@ -655,8 +667,11 @@ export function unmountLab() {
 export function startGuest(id) {
   const vm = VMS.find((entry) => entry.id === id);
   if (!vm || !stage) return false;
-  if (!windows.has(id)) addWindow(vm);
+  const fresh = !windows.has(id);
+  if (fresh) addWindow(vm);
   bringFront(id);
+  // A step that waits for this VM (objective.needs) stops saying it is powered off.
+  if (fresh) progressChanged();
   return true;
 }
 

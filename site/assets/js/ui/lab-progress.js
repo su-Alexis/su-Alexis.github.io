@@ -59,6 +59,9 @@ export function onProgress(listener) {
 const notify = () => {
   for (const listener of [...listeners]) listener();
 };
+// Something Tickets shows changed without a flag: a VM powered on or off, so a step that
+// needs it (objective.needs) says so or stops saying so. Called by layers/layer2.js.
+export const progressChanged = () => notify();
 
 // The mission flags set so far.
 export function missionFlags() {

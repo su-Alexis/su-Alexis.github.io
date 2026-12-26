@@ -20,9 +20,11 @@ test('missions are well formed: a known VM, objectives with hints, a known rewar
     }
     if (entry.reward && entry.reward.unlock) assert.ok(VMS.some((vm) => vm.id === entry.reward.unlock && vm.unlock));
   }
-  // One flag per objective, plus a -seen flag for each step with questions (Blue 1).
+  // One flag per objective, plus a -seen flag for each step with questions (Blue 1) and an
+  // -early flag for each step a mission remembers (remember: true, live checks excepted).
   const seen = (entry) => entry.objectives.filter((objective) => objective.ask).length;
-  assert.equal(MISSION_FLAG_IDS.length, MISSIONS.reduce((n, entry) => n + entry.objectives.length + seen(entry) + (entry.report ? 2 : 1), 0));
+  const early = (entry) => (entry.remember === true ? entry.objectives.filter((objective) => !objective.when.labState && !objective.when.preserved).length : 0);
+  assert.equal(MISSION_FLAG_IDS.length, MISSIONS.reduce((n, entry) => n + entry.objectives.length + seen(entry) + early(entry) + (entry.report ? 2 : 1), 0));
   assert.deepEqual(missionsFor('ws01').map((entry) => entry.id), ['ws01-baseline']);
 });
 

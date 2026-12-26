@@ -7,7 +7,7 @@
 //
 // Flags are fixed ids built from the mission data: m-<mission>-<objective> for each
 // objective, m-<mission>-report once its report's answers are right, and m-<mission>-done
-// for a finished mission. Events carry only canonical, already-checked values (a shell
+// for a finished mission (plus -seen and -early per step where a mission uses them). Events carry only canonical, already-checked values (a shell
 // command's canonical echo, a known file path, an app id); nothing a visitor typed freely
 // ever reaches here, and report answers are only compared, never kept.
 //
@@ -35,6 +35,20 @@
 //   reward       { unlock, requires? (flags that must all be set to grant it) }
 //   content      { files: [{ vm, path, content }], pages, homeLink, fixtures, commands }
 // An objective's `when` (see meets()) and dependsOn (objectives that must be met first).
+//
+// Two-act missions (purple missions, owner decision, December 26, 2026: a red act that
+// always ends on the blue side). A mission may carry
+//   acts      [{ id, seat, title, briefing }] in play order (shown as Act 1, Act 2 and so
+//             on before the title); each objective names its act
+//             (objective.act) and is played from that act's seat, so one ticket shows in
+//             Tickets on every act's seat. An act opens once every step of the acts before
+//             it is done. mission.seat stays the seat the mission ends on (its last act).
+//   remember  true: an action done before its step's turn (dependsOn or act not open
+//             yet) is remembered (an -early flag) and ticks the step when its turn comes,
+//             instead of being dropped (the December 2026 playtest's softlock). Steps that
+//             check live state (labState, preserved) need no memory: they re-check anyway.
+// An objective may also name needs: [VM ids] that must be powered on for it; the Tickets
+// app says so (waitingOn) instead of the step silently never ticking.
 
 import { MISSIONS } from '../data/missions/index.js';
 import { VMS } from '../data/commands.js';
@@ -102,27 +116,51 @@ const asks = (objective) => Boolean(objective.ask && Array.isArray(objective.ask
 const reportFlag = (mission) => `m-${mission.id}-report`;
 const doneFlag = (mission) => `m-${mission.id}-done`;
 const hasReport = (mission) => Boolean(mission.report && Array.isArray(mission.report.questions));
+const earlyFlag = (mission, objective) => `m-${mission.id}-${objective.id}-early`;
+// Whether an early action is remembered for this step (see remember at the top).
+const remembers = (mission, objective) => mission.remember === true && !(objective.when && (objective.when.labState || objective.when.preserved));
+
+// ---------- Acts (two-act missions) ----------
+const actsOf = (mission) => (Array.isArray(mission.acts) && mission.acts.length ? mission.acts : null);
+const actOf = (mission, objective) => {
+  const acts = actsOf(mission);
+  return acts ? acts.find((act) => act.id === objective.act) || null : null;
+};
+// The seat a step is played from: its act's, else the mission's.
+export const objectiveSeat = (mission, objective) => (actOf(mission, objective) || mission).seat;
+// Every seat a mission is played from (its Tickets app shows on each).
+export const missionSeats = (mission) => (actsOf(mission) ? [...new Set(mission.acts.map((act) => act.seat))] : [mission.seat]);
+const actSteps = (mission, act) => mission.objectives.filter((objective) => objective.act === act.id);
+const actDone = (mission, act, have) => actSteps(mission, act).every((objective) => have.has(objectiveFlag(mission, objective)));
+// Whether a step's act is open: every act before it is done (no acts: always).
+function actOpen(mission, objective, have) {
+  const acts = actsOf(mission);
+  if (!acts) return true;
+  const at = acts.findIndex((act) => act.id === objective.act);
+  return acts.slice(0, Math.max(0, at)).every((act) => actDone(mission, act, have));
+}
 
 // Every flag a mission can set, for ui/lab-progress.js's allowlist.
 export const MISSION_FLAG_IDS = Object.freeze(MISSIONS.flatMap((mission) => [
   ...mission.objectives.flatMap((objective) => (asks(objective) ? [seenFlag(mission, objective)] : [])),
+  ...mission.objectives.flatMap((objective) => (remembers(mission, objective) ? [earlyFlag(mission, objective)] : [])),
   ...mission.objectives.map((objective) => objectiveFlag(mission, objective)),
   ...(hasReport(mission) ? [reportFlag(mission)] : []),
   doneFlag(mission),
 ]));
 
-// {user} in an objective is the mission seat's own user, as its shell shows it.
-function fillUser(mission, text) {
-  const vm = knownVm(mission.seat);
+// {user} in an objective is the user of the seat it was played on, as its shell shows it.
+function fillUser(seatId, text) {
+  const vm = knownVm(seatId);
   return vm ? text.replace(/\{user\}/g, vm.user) : text;
 }
-const isWinbows = (mission) => {
-  const vm = knownVm(mission.seat);
+const isWinbows = (seatId) => {
+  const vm = knownVm(seatId);
   return Boolean(vm && (vm.image === 'winbows' || vm.image === 'winserver'));
 };
 // Winbows seats ignore case in commands and paths, as PowerShell does (its file tree keys
 // paths in lowercase); Linux seats compare exactly, as bash does.
-const sameValue = (mission, a, b) => (isWinbows(mission) ? a.toLowerCase() === b.toLowerCase() : a === b);
+const sameValue = (seatId, a, b) => (isWinbows(seatId) ? a.toLowerCase() === b.toLowerCase() : a === b);
 const stateMatches = (wanted, state) => Object.entries(wanted || {}).every(([key, value]) => own(state, key) === value);
 
 // Whether a result meets an objective. The seat must be the mission's; then the
@@ -153,7 +191,7 @@ function meets(mission, objective, result, have, context) {
   if (!result) return false;
   const when = objective.when || {};
   if (when.labState) return when.match === 'all' && stateMatches(when.labState, stateOf(mission.scenario, list(context.scenario)));
-  if (!(when.seats || [mission.seat]).includes(result.seat)) return false;
+  if (!(when.seats || [objectiveSeat(mission, objective)]).includes(result.seat)) return false;
   if (result.type === 'report') return when.match === 'all' && meetsByReport(mission, when, result, context);
   if (result.type === 'answer') return false;
   if (when.preserved) return when.match === 'all' && preservedHolds(mission, when.preserved, result.seat, context);
@@ -167,7 +205,7 @@ function meets(mission, objective, result, have, context) {
     const wanted = list(values[result.type]);
     if (result.type === 'app') return wanted.includes(result.value);
     const value = result.type === 'command' ? result.value.trim() : result.value;
-    return wanted.some((entry) => sameValue(mission, fillUser(mission, entry), value));
+    return wanted.some((entry) => sameValue(result.seat, fillUser(result.seat, entry), value));
   };
   const evidenceMatches = () => list(when.evidence).some((id) => result.evidence.includes(id));
   const program = () => (result.type === 'command' && typeof result.value === 'string' ? result.value.trim().replace(/^sudo /, '').split(' ')[0] : null);
@@ -197,14 +235,14 @@ function meets(mission, objective, result, have, context) {
 function meetsByReport(mission, when, result, context) {
   if (when.report !== result.value) return false;
   const hasFile = typeof context.hasFile === 'function' ? context.hasFile : () => false;
-  return list(when.saved).every((path) => hasFile(mission.seat, fillUser(mission, path)));
+  return list(when.saved).every((path) => hasFile(mission.seat, fillUser(mission.seat, path)));
 }
 
 // Whether the seat's folder holds copies of everything preserved names (Blue 1 step 6).
 // context.files(vm, path) returns [{ content }] for the files in that folder.
 function preservedHolds(mission, preserved, seat, context) {
   if (typeof context.files !== 'function') return false;
-  const files = list(context.files(seat, fillUser(mission, preserved.dir))).filter((file) => file && typeof file.content === 'string');
+  const files = list(context.files(seat, fillUser(seat, preserved.dir))).filter((file) => file && typeof file.content === 'string');
   const scenario = list(context.scenario);
   return list(preserved.holds).every((item) => files.some((file) => {
     if (item.fixture) return stateForText(FIXTURES.find((entry) => entry.vm === mission.scenario && entry.id === item.fixture), file.content) === item.state;
@@ -233,15 +271,17 @@ const available = (mission, have) => list(mission.requires).every((flag) => have
 // this file); it is rebuilt with toResult() first. context: { scenario: the scenario list
 // (ui/lab-progress.js), hasFile(vm, path): whether a file exists on a VM }. Returns
 // { flags: the new flags to set, completed: [{ mission, objective }], asked: [{ mission,
-// objective }] whose questions just opened, finished: [missions
-// just finished], unlocks: [VM ids whose key is granted] }. Objectives move in the order
-// dependsOn allows; a mission finishes when its completion conditions hold.
+// objective }] whose questions just opened, acts: [{ mission, act, next }] acts just
+// finished with the act that opens next (null for the last), finished: [missions just
+// finished], unlocks: [VM ids whose key is granted] }. Objectives move in the order
+// dependsOn and acts allow; a mission finishes when its completion conditions hold.
 export function observe(flags, event, context = {}) {
   const result = toResult(event);
   const have = new Set(Array.isArray(flags) ? flags : []);
   const added = [];
   const completed = [];
   const asked = [];
+  const acts = [];
   const finished = [];
   const unlocks = [];
   const set = (flag) => {
@@ -254,30 +294,41 @@ export function observe(flags, event, context = {}) {
     if (have.has(doneFlag(mission)) || !available(mission, have)) continue;
     // A report sent from its seat (the Tickets app checks the answers first).
     if (result && result.type === 'report' && hasReport(mission) && result.value === mission.id && result.seat === (mission.report.seat || mission.seat)) set(reportFlag(mission));
+    const actsBefore = (actsOf(mission) || []).filter((act) => actDone(mission, act, have)).map((act) => act.id);
     for (const objective of mission.objectives) {
       const flag = objectiveFlag(mission, objective);
       if (have.has(flag) || !result) continue;
-      if (list(objective.dependsOn).some((id) => !have.has(`m-${mission.id}-${id}`))) continue;
+      const seen = seenFlag(mission, objective);
+      const early = earlyFlag(mission, objective);
+      const remembered = remembers(mission, objective) && have.has(early);
+      if (!actOpen(mission, objective, have) || list(objective.dependsOn).some((id) => !have.has(`m-${mission.id}-${id}`))) {
+        // Not its turn yet: remember the action if this mission does (remember above).
+        if (remembers(mission, objective) && !remembered && !(asks(objective) && have.has(seen)) && meets(mission, objective, result, have, context)) set(early);
+        continue;
+      }
       // A step with questions: its action opens them (-seen); the right answers, sent from
-      // the mission's seat once the Tickets app has checked them (checkAsk), finish it.
+      // the step's seat once the Tickets app has checked them (checkAsk), finish it.
       if (asks(objective)) {
-        const seen = seenFlag(mission, objective);
         if (!have.has(seen)) {
-          if (meets(mission, objective, result, have, context)) {
+          if (remembered || meets(mission, objective, result, have, context)) {
             set(seen);
             asked.push({ mission, objective });
           }
           continue;
         }
-        if (result.type !== 'answer' || result.value !== objective.id || result.seat !== mission.seat) continue;
+        if (result.type !== 'answer' || result.value !== objective.id || result.seat !== objectiveSeat(mission, objective)) continue;
         set(flag);
         completed.push({ mission, objective });
         continue;
       }
-      if (!meets(mission, objective, result, have, context)) continue;
+      if (!remembered && !meets(mission, objective, result, have, context)) continue;
       set(flag);
       completed.push({ mission, objective });
     }
+    // Acts that just finished, with the one that opens next (two-act missions).
+    (actsOf(mission) || []).forEach((act, n) => {
+      if (!actsBefore.includes(act.id) && actDone(mission, act, have)) acts.push({ mission, act, next: mission.acts[n + 1] || null });
+    });
     if (complete(mission, have, context)) {
       set(doneFlag(mission));
       finished.push(mission);
@@ -285,7 +336,7 @@ export function observe(flags, event, context = {}) {
       if (typeof reward.unlock === 'string' && list(reward.requires).every((flag) => have.has(flag))) unlocks.push(reward.unlock);
     }
   }
-  return { flags: added, completed, asked, finished, unlocks };
+  return { flags: added, completed, asked, acts, finished, unlocks };
 }
 
 // Whether a report's answers are right. answers: { questionId: [values] } (untrusted:
@@ -317,9 +368,10 @@ function wrongAnswers(questions, answers) {
 //            { firstOf: { value: [kinds], ... } }        whichever group happened first
 //            { fixed: [values], addIfDenied?: { value, seatOf: [kinds] } }  plus value
 //            when the scenario machine's firewall denies one of those kinds' seats
-const evidenceOf = (mission, kinds, scenario) => EVIDENCE.filter((entry) => entry.vm === mission.scenario
-  && list(kinds).includes(entry.kind.id) && entry.seat.id !== mission.seat && scenario.includes(entry.id));
-const seatsOf = (mission, kinds, scenario) => [...new Set(evidenceOf(mission, kinds, scenario).map((entry) => entry.seat.id))];
+// desk: the seat the questions are asked on (the defender's desk), never a suspect.
+const evidenceOf = (mission, kinds, scenario, desk) => EVIDENCE.filter((entry) => entry.vm === mission.scenario
+  && list(kinds).includes(entry.kind.id) && entry.seat.id !== desk && scenario.includes(entry.id));
+const seatsOf = (mission, kinds, scenario, desk) => [...new Set(evidenceOf(mission, kinds, scenario, desk).map((entry) => entry.seat.id))];
 
 function optionsFor(mission, source) {
   if (Array.isArray(source)) return source;
@@ -330,16 +382,16 @@ function optionsFor(mission, source) {
   return [];
 }
 
-function answerFor(mission, spec, scenario) {
+function answerFor(mission, spec, scenario, desk) {
   if (!spec || typeof spec !== 'object') return [];
   if (spec.seatsOf) {
-    const seats = seatsOf(mission, spec.seatsOf, scenario);
+    const seats = seatsOf(mission, spec.seatsOf, scenario, desk);
     return spec.field === 'ip' ? seats.map((id) => knownVm(id).ip) : seats;
   }
-  if (spec.accountsOf) return [...new Set(evidenceOf(mission, spec.accountsOf, scenario).map((entry) => entry.account))];
+  if (spec.accountsOf) return [...new Set(evidenceOf(mission, spec.accountsOf, scenario, desk).map((entry) => entry.account))];
   if (spec.firstOf) {
     const firstAt = (kinds) => {
-      const ids = new Set(evidenceOf(mission, kinds, scenario).map((entry) => entry.id));
+      const ids = new Set(evidenceOf(mission, kinds, scenario, desk).map((entry) => entry.id));
       const at = scenario.findIndex((id) => ids.has(id));
       return at === -1 ? Infinity : at;
     };
@@ -348,7 +400,7 @@ function answerFor(mission, spec, scenario) {
   }
   const answer = [...list(spec.fixed)];
   const deny = spec.addIfDenied;
-  if (deny && seatsOf(mission, deny.seatOf, scenario).some((id) => blocked(mission.scenario, id, scenario))) answer.push(deny.value);
+  if (deny && seatsOf(mission, deny.seatOf, scenario, desk).some((id) => blocked(mission.scenario, id, scenario))) answer.push(deny.value);
   return answer;
 }
 
@@ -362,7 +414,7 @@ export function askView(mission, objective, scenario) {
     prompt: question.prompt,
     multiple: Boolean(question.multiple),
     options: optionsFor(mission, question.options),
-    answer: answerFor(mission, question.answer, flags),
+    answer: answerFor(mission, question.answer, flags, objectiveSeat(mission, objective)),
   }));
 }
 
@@ -384,10 +436,25 @@ export function missionView(flags, mission) {
     done: have.has(objectiveFlag(mission, objective)),
     // A step with questions: whether its action is done and the questions are open.
     seen: asks(objective) && have.has(seenFlag(mission, objective)),
+    // Where it is played, and whether its act is open (always, without acts).
+    seat: objectiveSeat(mission, objective),
+    actOpen: actOpen(mission, objective, have),
   }));
+  // Two-act missions: each act with whether it is open and done, and its steps done.
+  const acts = actsOf(mission) ? mission.acts.map((act, n) => {
+    const steps = objectives.filter((objective) => objective.act === act.id);
+    return {
+      ...act,
+      open: mission.acts.slice(0, n).every((before) => actDone(mission, before, have)),
+      done: steps.every((objective) => objective.done),
+      steps: steps.length,
+      stepsDone: steps.filter((objective) => objective.done).length,
+    };
+  }) : null;
   return {
     mission,
     objectives,
+    acts,
     next: objectives.find((objective) => !objective.done) || null,
     open: available(mission, have),
     reported: have.has(reportFlag(mission)),
@@ -395,8 +462,15 @@ export function missionView(flags, mission) {
   };
 }
 
-// The missions played from a VM (their seat), in order.
-export const missionsFor = (vmId) => MISSIONS.filter((mission) => mission.seat === vmId);
+// The VMs a step needs that are not powered on (objective.needs). running(id): whether a
+// VM is on (the hypervisor's windows). The Tickets app says so under the step.
+export function waitingOn(objective, running) {
+  const isOn = typeof running === 'function' ? running : () => true;
+  return list(objective && objective.needs).filter((id) => knownVm(id) && !isOn(id));
+}
+
+// The missions played from a VM (their seat, or one of their acts' seats), in order.
+export const missionsFor = (vmId) => MISSIONS.filter((mission) => missionSeats(mission).includes(vmId));
 
 // The commands missions add (content.commands: { name, target, forms, output }), for
 // features/guest-engine.js. Only well-formed entries: a name, a known target, forms of
