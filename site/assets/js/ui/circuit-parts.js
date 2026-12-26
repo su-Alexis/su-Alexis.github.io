@@ -134,7 +134,7 @@ export function makeChip(x0, y0, w, h, quad) {
 
 // Parts with a solid body that traces must go round (the rest are rows of pads).
 const BODIED = new Set(['qfp', 'soic', 'bga', 'slot', 'ribbon', 'antenna', 'coax']);
-export const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk', 'digits'].includes(part.type) || (part.kind === 'power' && !HOUSED.has(part.type));
+export const hasBody = (part) => BODIED.has(part.kind) || part.kind === 'port' || ['crystal', 'button', 'bulk', 'digits', 'dip'].includes(part.type) || (part.kind === 'power' && !HOUSED.has(part.type));
 // The small parts that stand on a supply line, not on a signal.
 export const ON_SUPPLY = new Set(['cap', 'bulk', 'bead']);
 
@@ -165,6 +165,9 @@ export function makeBga(x0, y0, n) {
 //   can    a can capacitor, round
 //   reg    a voltage regulator: a small power chip with a coil of its own (regulators)
 //   fuse, diode, shunt   what the current goes through first (INPUT_PARTS)
+//   relay, flyback, tell, driver   a control board's channels (relayBank): a relay, the diode
+//          and the light (with its resistor) that lie across its two coil lines, each line
+//          running on through their pads, and the transistor that switches it
 // and one more, by the PCH: `cell`, the coin cell that keeps its clock (coinCell).
 export function makePower(type, corners, sides) {
   return { kind: 'power', type, ...boxOf(corners), sides, label: '' };
@@ -285,6 +288,7 @@ export function makeHeader(x0, y0, count, vertical, { rows = 1, key = -1 } = {})
 //   button   the reset button (resetButton), with a solid body too
 //   fan      a fan's plug, four pins in a housing (fanHeaders)
 //   digits   two seven-segment digits, for the board's boot codes (codeDisplay)
+//   dip      a control board's row of tiny switches, its address (relayBank)
 // Those that stand side by side with one label for all of them share a list, `row`.
 // This one sits between `near` and `far`, two cells apart along `out`.
 export function makePassive(near, out, type = 'res') {
@@ -757,6 +761,7 @@ const PROBE_NAMES = ['CLK', 'SDA', 'SCL', 'TX', 'RX', 'IRQ', 'CS', 'MISO', 'MOSI
 // named by number (U12) take theirs from here too.
 const LETTERS = Object.freeze({
   res: 'R', series: 'R', shunt: 'R', cap: 'C', coupling: 'C', round: 'C', can: 'C', bulk: 'C', coil: 'L', bead: 'FB', fuse: 'F', led: 'D', diode: 'D', guard: 'D',
+  relay: 'K', flyback: 'D', tell: 'D', driver: 'Q', dip: 'SW',
   match: 'L', antenna: 'ANT', coax: 'J', digits: 'DS', crystal: 'Y', button: 'SW', plug: 'J', atx: 'J', fan: 'J', fet: 'Q', reg: 'U', cell: 'BT', magnetics: 'T',
 });
 const BAND = 12; // cells
@@ -994,8 +999,8 @@ export function printBoard(grid, { chips, traces, holes, vias, reserved, plate, 
     const half = widthOfText(part.ref) / 2;
     if (hasBody(part) || HOUSED.has(part.type)) {
       // Clear of what stands out from its body: a port's tabs, a plug's housing, a slot's latch.
-      const past = part.kind === 'port' || HOUSED.has(part.type) ? 9 : part.kind === 'slot' ? 5 : 0;
-      const named = HOUSED.has(part.type) || ['slot', 'ribbon', 'coax'].includes(part.kind) || part.type === 'digits'; // the name goes with the number
+      const past = part.kind === 'port' || HOUSED.has(part.type) ? 9 : part.kind === 'slot' ? 5 : part.type === 'flyback' ? 4 : 0;
+      const named = HOUSED.has(part.type) || (['slot', 'ribbon', 'coax'].includes(part.kind) && part.type !== 'terminal') || ['digits', 'dip'].includes(part.type); // the name goes with the number
       const around = (long, out = past) => [[mx, y0 - CELL - out], [mx, y1 + CELL + out], [x1 + 8 + out + long, my], [x0 - 8 - out - long, my], [x1 + CELL + out, y0 + long, true], [x0 - CELL - out, y0 + long, true], [x1 + 8 + out + long, y0 + 4], [x1 + 8 + out + long, y1 - 4]];
       // (Its name may be a little further off, where a line runs close round it.)
       const full = widthOfText(`${part.ref} ${part.label}`) / 2;

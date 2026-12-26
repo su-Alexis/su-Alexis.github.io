@@ -31,6 +31,13 @@ const MAX_PULSES = 240; // data on the nets
 const MAX_AMBIENT = 110; // pulses on stubs, resistors and escaping buses at once
 const PHASE_STEP = [0.26, 0.34]; // seconds between one phase of the power corner and the next, fixed for a board
 const REGULATOR_ROUND = [1.7, 2.3]; // seconds for all the voltage regulators to take a turn, fixed for a board
+// A control board's relays (relayBank in circuit-layout.js): seconds from its chip's word to
+// switch on until the next to switch off, and from that until the next. The current takes
+// about 0.8 s to reach the coil, so it is on 4.2 of every 10 on average: the owner's 42%.
+const RELAY_ON = [4.2, 5.9];
+const RELAY_OFF = [4.2, 6];
+const RELAY_LOAD = 1.1; // seconds between pulses of what it switches
+const RELAY_THROW = 0.12; // seconds for its arm to swing across
 const CLOCK_TICK = [0.5, 0.9]; // seconds between a crystal's ticks, fixed for each crystal
 const FOLLOW_CYCLE = [8, 10]; // the same, for a small part's far side: it mostly follows its near side
 const AMBIENT_CYCLE = [5, 7.5]; // seconds for a part to light each of those once (busier, October 16)
@@ -107,7 +114,8 @@ function heroFlow(trace) {
 // from the connector or the controller, phase by phase. The coin cell's line only runs
 // away from the cell ('drive' again) and the reset button's only in to its chip
 // ('press'). The voltage regulators ('power' too) take their supply in, then run on to
-// their output; the line that senses it has its direction set by the layout (`flow`).
+// their output; the line that senses it has its direction set by the layout (`flow`). A
+// control board's relays ('power' as well) each keep a time of their own (makeAmbient).
 // null: the ordinary rules.
 // 'beat' runs out as well, on a steady tick of its own: a management chip's one slow light.
 const OUTWARD = new Set(['drive', 'power', 'beat']);
@@ -118,7 +126,7 @@ const wayOf = (trace) => {
 function lineFlow(trace) {
   const own = heroFlow(trace);
   if (own || !trace) return own;
-  if (trace.phase !== undefined || trace.regulator !== undefined) return 'power';
+  if (trace.phase !== undefined || trace.regulator !== undefined || trace.relay !== undefined) return 'power';
   if (trace.flow) return trace.flow;
   if (trace.end && trace.end.type === 'crystal') return 'clock';
   if (trace.end && trace.end.type === 'button') return 'press';
@@ -654,11 +662,57 @@ function drawJack(b, part) {
   b.fillText(part.label, ((part.x0 + part.x1) / 2) * CELL + dx * 18, ((part.y0 + part.y1) / 2) * CELL + dy * 18);
 }
 
+// A relay's screw terminals from above (relayBank in circuit-layout.js): one block with a hole
+// for each wire at the board's edge, and over each the screw that clamps it, none of them
+// turned quite the same way.
+const POLES = ['NC', 'COM', 'NO'];
+function drawTerminal(b, part) {
+  const [{ out: [dx, dy], pins }] = part.sides;
+  b.fillStyle = `rgba(${INK.path}, 0.75)`;
+  for (const [x, y] of pins) b.fillRect(x * CELL - (dx ? 5 : 7), y * CELL - (dx ? 7 : 5), dx ? 10 : 14, dx ? 14 : 10);
+  facing(b, part, (long, deep) => {
+    const pole = 30; // px from one to the next (RELAY.contacts)
+    b.lineWidth = 1.2;
+    b.strokeStyle = `rgba(${INK.path}, 0.8)`;
+    b.fillStyle = `rgba(${INK.board}, 1)`;
+    b.fillRect(-5, 0, long + 10, deep);
+    b.strokeRect(-5, 0, long + 10, deep);
+    for (let k = 0; k < 3; k += 1) {
+      const x = long / 2 + (k - 1) * pole;
+      if (k) {
+        b.beginPath();
+        b.moveTo(x - pole / 2, 0);
+        b.lineTo(x - pole / 2, deep);
+        b.stroke();
+      }
+      b.fillStyle = `rgba(${INK.pour}, 1)`;
+      b.fillRect(x - 8, 0, 16, 5);
+      b.beginPath();
+      b.arc(x, 19, 9, 0, Math.PI * 2);
+      b.fill();
+      b.stroke();
+      const turn = part.x0 * 0.7 + part.y0 * 1.3 + k * 2.1;
+      b.lineWidth = 2.4;
+      b.beginPath();
+      b.moveTo(x - Math.cos(turn) * 6.5, 19 - Math.sin(turn) * 6.5);
+      b.lineTo(x + Math.cos(turn) * 6.5, 19 + Math.sin(turn) * 6.5);
+      b.stroke();
+      b.lineWidth = 1.2;
+    }
+  });
+  b.fillStyle = `rgba(${INK.path}, 1)`;
+  b.save();
+  b.font = '7px ui-monospace, Consolas, monospace';
+  pins.forEach(([x, y], k) => b.fillText(POLES[k], x * CELL - dx * 21, y * CELL - dy * 20));
+  b.restore();
+}
+
 // The slots cards plug into and the disks' sockets (expansion and sataPorts in
 // circuit-layout.js), from above.
 function drawSlot(b, part) {
-  if (part.type === 'edge' || part.type === 'jack') {
-    (part.type === 'edge' ? drawContacts : drawJack)(b, part);
+  const own = { edge: drawContacts, jack: drawJack, terminal: drawTerminal }[part.type];
+  if (own) {
+    own(b, part);
     return;
   }
   b.fillStyle = `rgba(${INK.path}, 0.75)`;
@@ -899,6 +953,11 @@ function drawPower(b, part, [x, y, w, h]) {
     }
     return; // (its name is part of the print)
   }
+  const channel = { relay: drawRelay, flyback: drawAcross, tell: drawAcross, driver: drawDriver }[part.type];
+  if (channel) {
+    channel(b, part, [x, y, w, h]);
+    return;
+  }
   b.fillStyle = `rgba(${INK.path}, 0.8)`;
   for (const pad of powerPads(part)) b.fillRect(...pad);
   b.strokeStyle = `rgba(${INK.path}, 0.75)`;
@@ -953,6 +1012,162 @@ function drawPower(b, part, [x, y, w, h]) {
   b.fillStyle = `rgba(${INK.path}, 0.85)`;
   const [sx, sy] = part.type === 'fet' ? scale(part.sides[0].out, -3.5) : [0, 0];
   b.fillText(part.value || part.label, cx + sx, cy + sy);
+}
+
+// The parts of a control board's relay channels (relayBank in circuit-layout.js).
+
+// Where things are in a relay, px: `into` runs from its contacts to its coil and `over` from its
+// NC side to its NO side; `at` turns a distance along each, from its shared contact's pin, into
+// a point. A clear lid, so what is in it shows: the arm on the shared contact stands between
+// two fixed ones, and the coil past the end of it pulls it across.
+const ARM = Object.freeze({ from: 16, to: 47, off: 5.5, contact: 11 });
+function insideRelay(part) {
+  const [{ pins: [nc, com, no] }, { out: into }] = part.sides;
+  const over = [Math.sign(no[0] - nc[0]), Math.sign(no[1] - nc[1])];
+  const at = (u, v) => [com[0] * CELL + into[0] * u + over[0] * v, com[1] * CELL + into[1] * u + over[1] * v];
+  // A box from one point to another, whichever way it all faces.
+  const box = (u0, v0, u1, v1) => {
+    const [[ax, ay], [bx, by]] = [at(u0, v0), at(u1, v1)];
+    return [Math.min(ax, bx), Math.min(ay, by), Math.abs(ax - bx), Math.abs(ay - by)];
+  };
+  return { at, box };
+}
+
+// The relay, all but its arm, which moves (drawArm).
+function drawRelay(b, part, [x, y, w, h]) {
+  const { at, box } = insideRelay(part);
+  const line = (points) => {
+    b.beginPath();
+    points.forEach(([u, v], i) => (i ? b.lineTo(...at(u, v)) : b.moveTo(...at(u, v))));
+    b.stroke();
+  };
+  b.fillStyle = `rgba(${INK.path}, 0.8)`;
+  for (const v of [-30, 0, 30]) b.fillRect(...box(-5, v - 7, 5, v + 7));
+  const [far] = [part.sides[1].pins.map(([px, py]) => [px * CELL, py * CELL])];
+  for (const [px, py] of far) b.fillRect(px - 5, py - 5, 10, 10);
+  roundedBox(b, x, y, w, h, 5);
+  b.fillStyle = `rgba(${INK.board}, 1)`;
+  b.fill();
+  b.strokeStyle = `rgba(${INK.path}, 0.85)`;
+  b.stroke();
+  b.strokeStyle = `rgba(${INK.path}, 0.35)`;
+  b.lineWidth = 1;
+  roundedBox(b, x + 3, y + 3, w - 6, h - 6, 3);
+  b.stroke();
+  // The two fixed contacts, on blades from their own pins.
+  b.strokeStyle = `rgba(${INK.gold}, 0.6)`;
+  b.fillStyle = `rgba(${INK.gold}, 0.8)`;
+  b.lineWidth = 3;
+  for (const side of [-1, 1]) {
+    line([[13, side * 30], [ARM.to, side * 30], [ARM.to, side * ARM.contact]]);
+    b.beginPath();
+    b.arc(...at(ARM.to, side * ARM.contact), 3, 0, Math.PI * 2);
+    b.fill();
+  }
+  // The coil: wire wound on a bobbin, its core sticking out toward the arm.
+  b.lineWidth = 1.2;
+  b.strokeStyle = `rgba(${INK.path}, 0.75)`;
+  for (const v of [-20, 20]) line([[110, v], [98, v]]);
+  b.fillStyle = `rgba(${INK.pour}, 1)`;
+  b.fillRect(...box(56, 2, 64, 14));
+  b.strokeRect(...box(56, 2, 64, 14));
+  b.fillRect(...box(64, -28, 98, 28));
+  b.strokeRect(...box(64, -28, 98, 28));
+  b.strokeStyle = `rgba(${INK.path}, 0.4)`;
+  b.lineWidth = 1;
+  for (let v = -24; v <= 24; v += 4) line([[66, v], [96, v]]);
+  const [cx, cy] = at(81, 0);
+  b.fillStyle = `rgba(${INK.board}, 1)`;
+  b.fillRect(cx - 15, cy - 6, 30, 12);
+  b.fillStyle = `rgba(${INK.path}, 1)`;
+  b.fillText('24VDC', cx, cy + 0.5);
+}
+
+// Its arm: `swing` is how far over it is, 0 at rest on NC and 1 pulled across to NO. Drawn
+// every frame, with the glow of its coil while that holds it there.
+function drawArm(ctx, part, swing) {
+  const { at, box } = insideRelay(part);
+  const [from, to] = [at(ARM.from, 0), at(ARM.to, (swing * 2 - 1) * ARM.off)];
+  if (swing > 0) {
+    ctx.fillStyle = `rgba(${INK.gold}, ${(swing * 0.24).toFixed(3)})`;
+    ctx.fillRect(...box(64, -28, 98, 28));
+  }
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = `rgba(${INK.gold}, 0.9)`;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(...from);
+  ctx.lineTo(...to);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  ctx.fillStyle = `rgba(${INK.gold}, 0.95)`;
+  for (const [point, r] of [[from, 3.4], [to, 3]]) {
+    ctx.beginPath();
+    ctx.arc(...point, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// What lies across a relay's two coil lines: the diode, its band toward the supply, or the light
+// and its resistor end to end. Each line runs on under the pad at that end, and that stretch is
+// drawn with the lines, so that it joins them without a seam.
+function drawAcross(b, part) {
+  const [{ pins: near }, { out: [dx], pins: far }] = part.sides;
+  const ends = near.map(([px, py], i) => [((px + far[i][0]) / 2) * CELL, ((py + far[i][1]) / 2) * CELL]);
+  // k: how far along the part, 0 at its supply end and 1 at the other.
+  const between = (k) => [ends[0][0] + (ends[1][0] - ends[0][0]) * k, ends[0][1] + (ends[1][1] - ends[0][1]) * k];
+  const box = ([cx, cy], along, across) => (dx ? [cx - across / 2, cy - along / 2, across, along] : [cx - along / 2, cy - across / 2, along, across]);
+  b.fillStyle = `rgba(${INK.path}, 0.75)`;
+  const diode = part.type === 'flyback';
+  for (const k of diode ? [0, 1] : [0, 0.5, 1]) b.fillRect(...box(between(k), diode ? 10 : 7, diode ? 12 : 8));
+  b.lineWidth = 1;
+  b.strokeStyle = `rgba(${INK.path}, 0.75)`;
+  if (diode) {
+    b.fillStyle = `rgba(${INK.board}, 1)`;
+    b.fillRect(...box(between(0.5), 30, 16));
+    b.strokeRect(...box(between(0.5), 30, 16));
+    b.fillStyle = `rgba(${INK.path}, 0.9)`;
+    b.fillRect(...box(between(0.26), 4, 16));
+    return;
+  }
+  for (const k of [0.25, 0.75]) b.strokeRect(...box(between(k), 11, 8));
+  b.fillStyle = `rgba(${COLORS[2]}, 0.3)`;
+  b.fillRect(...box(between(0.75), 6, 5));
+}
+
+// The small transistor that switches a relay: three legs, one on the coil's side.
+function drawDriver(b, part, [x, y, w, h]) {
+  b.fillStyle = `rgba(${INK.path}, 0.75)`;
+  for (const { out, pins } of part.sides) for (const [px, py] of pins) b.fillRect(px * CELL - out[0] * 5 - (out[0] ? 5 : 3), py * CELL - out[1] * 5 - (out[0] ? 3 : 5), out[0] ? 10 : 6, out[0] ? 6 : 10);
+  const [ox, oy] = part.sides[1].out;
+  const [bx, by, bw, bh] = [x + (ox ? 2 : -3), y + (oy ? 2 : -3), w + (ox ? -4 : 6), h + (oy ? -4 : 6)];
+  b.fillStyle = `rgba(${INK.board}, 1)`;
+  b.strokeStyle = `rgba(${INK.path}, 0.8)`;
+  b.fillRect(bx, by, bw, bh);
+  b.strokeRect(bx, by, bw, bh);
+}
+
+// A row of tiny switches that sets the board's address (relayBank): white sliders, each up for
+// a 1 (`set`). Read from the left (or the top) they say 101010, which is 42.
+function drawDip(b, part, [x, y, w, h]) {
+  const [{ out: [ox] }] = part.sides;
+  b.fillStyle = `rgba(${INK.path}, 0.75)`;
+  for (const { out, pins } of part.sides) for (const [px, py] of pins) b.fillRect(px * CELL - out[0] * 5 - (ox ? 5 : 2), py * CELL - out[1] * 5 - (ox ? 2 : 5), ox ? 10 : 4, ox ? 4 : 10);
+  b.fillStyle = `rgba(${INK.board}, 1)`;
+  b.strokeStyle = `rgba(${INK.path}, 0.85)`;
+  b.lineWidth = 1.2;
+  b.fillRect(x, y, w, h);
+  b.strokeRect(x, y, w, h);
+  part.sides[0].pins.forEach(([px, py], k) => {
+    const on = part.set[k] === '1';
+    const [cx, cy] = ox ? [x + w / 2, py * CELL] : [px * CELL, y + h / 2];
+    b.fillStyle = `rgba(${INK.pour}, 0.9)`;
+    b.fillRect(cx - (ox ? 9 : 5), cy - (ox ? 5 : 9), ox ? 18 : 10, ox ? 10 : 18);
+    // (Up, or to the right where the row stands on end.)
+    const off = (on ? 1 : -1) * (ox ? 4 : -4);
+    b.fillStyle = `rgba(${INK.print}, 0.8)`;
+    b.fillRect(cx - 4 + (ox ? off : 0), cy - 4 + (ox ? 0 : off), 8, 8);
+  });
 }
 
 // What stands behind the power connector (INPUT_PARTS), centred on (cx, cy). The current
@@ -1238,8 +1453,8 @@ function drawPart(b, part, backdrop) {
     (part.kind === 'coax' ? drawCoax : drawDigits)(b, part);
     return;
   }
-  if (part.type === 'cell' || part.type === 'button') {
-    (part.type === 'cell' ? drawCell : drawButton)(b, part, outline(part));
+  if (['cell', 'button', 'dip'].includes(part.type)) {
+    ({ cell: drawCell, button: drawButton, dip: drawDip })[part.type](b, part, outline(part));
     return;
   }
   if (part.kind === 'header') {
@@ -1876,7 +2091,18 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
   const bundles = new Map();
   const phases = []; // the power corner's: the lines that start each phase's turn
   const regulators = []; // the same for each voltage regulator: its supply line
+  const relays = []; // a control board's, each with its lines by what they do (turnRelay)
   for (const trace of quiet) {
+    if (trace.relay !== undefined) {
+      if (!relays[trace.relay]) relays[trace.relay] = { all: [], on: false, asked: false, swing: 0, at: rand(0.5, RELAY_OFF[1]), load: random() };
+      const relay = relays[trace.relay];
+      relay.all.push(trace);
+      relay[trace.role] = trace;
+      if (trace.role === 'com') relay.part = trace.chip;
+      if (trace.role === 'supply') [relay.lamp] = trace.chip.lamps;
+      if (trace.role === 'pull') relay.guard = trace.chip;
+      continue;
+    }
     // MKb<3's rails (its bottom power lines, often one wide bus) beat one line at a time,
     // in a random order, and its feeds (right side) light line by line, a
     // random two thirds or so of them at once (feed() below).
@@ -1972,6 +2198,43 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
     for (const bundle of shuffle(shown.filter((b) => !b.lines.some((trace) => busy.has(trace))))) {
       if (lit >= feedShare * total) break;
       if (fire(bundle)) lit += bundle.lines.length;
+    }
+  }
+
+  // One control board relay, as the real thing goes. A pulse from the chip tells its transistor
+  // to let current through its coil (or to stop); that current runs in from the supply, through
+  // the coil and down to ground, and as it gets to the coil the arm swings over (relayLanded).
+  // All the while what it switches runs in by COM and out by NO, or by NC while it rests.
+  function turnRelay(relay) {
+    if (!relay.all.some(visible)) return;
+    const send = (line) => fire({ flow: 'power', way: wayOf(line), lines: [line] });
+    if (clock >= relay.at && relay.gate && send(relay.gate)) {
+      relay.asked = !relay.asked;
+      relay.at = clock + rand(...(relay.asked ? RELAY_ON : RELAY_OFF));
+    }
+    if (clock >= relay.load && send(relay.com)) relay.load = clock + RELAY_LOAD;
+  }
+
+  // A pulse got to the end of one of a relay's lines. Only what does something shows it: not the
+  // terminals and the small parts across the coil, which would flicker without end.
+  function relayLanded(relay, { role, end, next, points }, color, landed) {
+    const send = (line) => line && fire({ flow: 'power', way: wayOf(line), lines: [line] });
+    if (role === 'gate') {
+      landed.push({ part: end, color, inward: false });
+      if (relay.asked) send(relay.supply);
+      else if (relay.on) {
+        // Let go: what is left in the coil dies away round through the diode.
+        relay.on = false;
+        landed.push({ part: relay.guard, color: COLORS[2], inward: false });
+      }
+    } else if (role === 'com') send(relay.on ? relay.no : relay.nc);
+    else if (role === 'ground') landed.push({ x: points[points.length - 1][0], y: points[points.length - 1][1], color });
+    else if (next) {
+      if (role === 'pull' && relay.asked && !relay.on) {
+        relay.on = true;
+        landed.push({ part: relay.part, color, inward: false });
+      }
+      send(next);
     }
   }
 
@@ -2083,6 +2346,10 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         pulses.splice(i, 1);
         wires.remove(pulse);
         const { trace, color } = pulse;
+        if (trace.relay !== undefined) {
+          relayLanded(relays[trace.relay], trace, color, landed);
+          continue;
+        }
         const first = landed.length;
         // Down the row: transistor (or regulator) to coil to capacitor to the power plane.
         // A heartbeat goes on through its resistor the same way.
@@ -2105,8 +2372,13 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
         }
       }
       if (feeds.length) feed();
+      for (const relay of relays) {
+        turnRelay(relay);
+        relay.swing = relay.on ? Math.min(1, relay.swing + dt / RELAY_THROW) : Math.max(0, relay.swing - dt / RELAY_THROW);
+      }
       return landed;
     },
+    relays,
     // Data reached this part: it drives its next line shortly, unless it just did.
     poke(part) {
       const p = byPart.get(part);
@@ -2117,9 +2389,18 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
     snapshot() {
       return pulses.map((p) => [index.get(p.trace), Math.round(p.d), Math.round(p.speed), COLORS.indexOf(p.color), p.inward ? 1 : 0]);
     },
+    // The relays the same way, in order: [on 0/1, ms until it is next told to switch].
+    switches: () => relays.map((relay) => [relay.asked ? 1 : 0, Math.max(0, Math.round((relay.at - clock) * 1000))]),
     // Checks every value first (it comes back from storage as untrusted).
-    restore(data) {
+    restore(data, switches) {
       const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+      if (Array.isArray(switches) && switches.length === relays.length) {
+        switches.forEach((entry, i) => {
+          if (!Array.isArray(entry) || entry.length !== 2 || !int(entry[0], 0, 1) || !int(entry[1], 0, RELAY_OFF[1] * 1000)) return;
+          const on = entry[0] === 1;
+          Object.assign(relays[i], { on, asked: on, swing: on ? 1 : 0, at: clock + entry[1] / 1000 });
+        });
+      }
       if (!Array.isArray(data)) return;
       // The cap, plus MKb<3's feeds, which sit outside it (at most a full train per line).
       const feedRoom = feeds.reduce((n, bundle) => n + bundle.lines.length, 0) * MAX_TRAIN;
@@ -2312,6 +2593,16 @@ export function startCircuit({ still = false, resume = false } = {}) {
             if (trace.tone !== tone || trace.width !== wide || trace.inside) continue;
             for (const line of trace.halves || [trace.points]) line.forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
           }
+          // A relay's coil lines run on under what lies across them (drawAcross).
+          if (tone === 'gold' && wide === COPPER.decoupling) {
+            for (const { type, sides } of chips) {
+              if (type !== 'flyback' && type !== 'tell') continue;
+              sides[0].pins.forEach(([x, y], i) => {
+                b.moveTo(x * CELL, y * CELL);
+                b.lineTo(sides[1].pins[i][0] * CELL, sides[1].pins[i][1] * CELL);
+              });
+            }
+          }
           b.stroke();
         }
         b.lineWidth = 1.1;
@@ -2408,16 +2699,17 @@ export function startCircuit({ still = false, resume = false } = {}) {
       function savePulses() {
         if (!context.canvas.isConnected || !traces.length) return;
         writeJson(sessionStore(), SESSION_KEYS.bgPulses, {
-          v: 10, seed, w: boardW, h: boardH, at: Date.now(),
+          v: 11, seed, w: boardW, h: boardH, at: Date.now(),
           ...traffic.snapshot(),
           a: ambient.snapshot(),
+          r: ambient.switches(),
         });
       }
       function restorePulses() {
         const data = readJson(sessionStore(), SESSION_KEYS.bgPulses);
-        if (!data || data.v !== 10 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
+        if (!data || data.v !== 11 || data.seed !== seed || data.w !== boardW || data.h !== boardH) return;
         traffic.restore(data);
-        ambient.restore(data.a);
+        ambient.restore(data.a, data.r);
         // Move everything on by the time the page change took (at most two seconds), so
         // the pulses arrive where they would be had they never stopped.
         const away = Number.isFinite(data.at) ? Math.min(2, Math.max(0, (Date.now() - data.at) / 1000)) : 0;
@@ -2533,6 +2825,8 @@ export function startCircuit({ still = false, resume = false } = {}) {
               if (landed.inward && random() < 0.3) traffic.kick(landed.part);
             } else flashes.push({ x: landed.x, y: landed.y, life: 0.45, color: landed.color });
           }
+          // A relay's light is on for as long as its coil is.
+          for (const { on, lamp } of ambient.relays) if (on && lamp) leds.poke(lamp);
           for (const flash of flashes) {
             flash.life -= dt;
             if (flash.current) flash.d += flash.speed * dt;
@@ -2632,6 +2926,9 @@ export function startCircuit({ still = false, resume = false } = {}) {
               ctx.arc(x, y, radius, 0, Math.PI * 2);
               ctx.fill();
             }
+          }
+          for (const { part, swing } of ambient.relays) {
+            if (part && part.x0 * CELL <= width && part.y0 * CELL <= height) drawArm(ctx, part, swing);
           }
           // The boot code: the lit segments, with a soft glow round them.
           if (codes.display && codes.display.x0 * CELL <= width && codes.display.y0 * CELL <= height) {

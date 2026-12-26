@@ -20,7 +20,8 @@
 //      of voltage regulators (regulators; the same request), on solid areas of copper
 //      (makeArea). Then the quad (QFP) and small outline (SOIC) chips and pin headers,
 //      spread out, and a reset button by an edge, on some with a power button beside it.
-//      (A desktop's audio corner, on copper of its own, goes in beside its ports: audioCorner.)
+//      (A desktop's audio corner, on copper of its own, goes in beside its ports: audioCorner.
+//      A control board's relays go on an edge before anything else but MKb<3: relayBank.)
 //   2. Nets: each part is wired to its nearest neighbours. The facing sides of two parts
 //      are joined pin to pin by a bundle of traces, routed by a small A* maze router that
 //      only turns 45 degrees at a time and prefers to run alongside traces already laid,
@@ -96,6 +97,9 @@ const KINDS = Object.freeze({
   router: { ports: ['LAN', 'LAN', 'LAN'], hub: 'SWITCH', without: ['CODEC', 'GPU', 'SIO', 'BMC', 'NIC', 'LPT', 'AUDIO', 'F_AUDIO', 'FPANEL', 'USB2', 'USB3'], headers: [1, 2], pinned: 0.12, fans: 0 },
   // (Owner go for the next stage, December 25, 2026.)
   graphics: { ports: ['HDMI'], card: true, without: ['BMC', 'SIO', 'NIC', 'FPGA', 'SoC', 'DSP', 'TPM', 'HSM', 'CODEC', 'RTC', 'EMMC', 'PHY', 'HUB', 'LPT', 'AUDIO', 'F_AUDIO', 'FPANEL', 'USB2', 'USB3', 'COM1', 'COM2'], headers: [0, 1], pinned: 0.06, fans: 2 },
+  // The computer in a machine's control cabinet, which switches motors and lamps (relayBank).
+  // (Owner go for the next stage, December 26, 2026.) It has no fan: dust would kill it.
+  control: { ports: ['LAN', 'USB'], mixed: true, without: ['BMC', 'GPU', 'DSP', 'CODEC', 'LPT', 'AUDIO', 'F_AUDIO', 'USB3'], headers: [1, 2], pinned: 0.18, fans: 0 },
 });
 export const BOARD_KINDS = Object.freeze(Object.keys(KINDS));
 const DESKTOPS = 0.42;
@@ -217,6 +221,13 @@ const COAX_NAMES = ['MAIN', 'AUX']; // a laptop's plugs for the antennas in its 
 // `room`: from the jacks out to the gap's far side, `bridge`: the lines and copper over it.
 const AUDIO = Object.freeze({ wide: 6, deep: 6, step: 8, lines: [1, 5], caps: 9, chip: 20, size: 8, gap: 31, room: 4, bridge: 5 });
 const AUDIO_CAPS = ['100', '220']; // uF, on those capacitors
+// A control board's relay channels (relayBank), in cells. Along the edge: how wide one is, from
+// one to the next, and where in it its contacts' and its coil's lines run. In from the edge:
+// its terminals' body, and where each part of it stands, up to the transistor's far pins.
+const RELAY = Object.freeze({ wide: 8, pitch: 11, contacts: [1, 4, 7], coil: [2, 6], terminal: 5, body: [11, 21], guard: 25, tell: 29, driver: [33, 35], gate: 5, source: 7 });
+const RELAY_POLES = Object.freeze(['nc', 'com', 'no']); // its contacts in order: closed at rest, shared, open at rest
+const RELAY_CHIP = 9; // cells a side of the chip that runs them all
+const ADDRESS = (42).toString(2); // what its address switches are set to, one each: 101010
 
 // ---------- The board ----------
 
@@ -1377,6 +1388,120 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     return true;
   }
 
+  // A control board's outputs (owner go for the next stage, December 26, 2026): two to four
+  // channels along an edge, every one the same, as on the real thing. In each a relay lets the
+  // board's small voltage switch something big. From the edge in:
+  //
+  //   terminals  screws for the machine's own wires: NC is joined to COM while the relay
+  //              rests, NO while it is on
+  //   relay      a coil that pulls a contact over from one to the other. The two halves only
+  //              meet as a magnet and a lever, so nothing on the machine's side can get in
+  //   flyback    a diode across the coil's two lines: a coil fights being switched off, and
+  //              this gives its current somewhere to go but through the transistor
+  //   tell       a light behind its resistor, across the same two lines: lit while it is on
+  //   driver     the transistor that lets the coil's current down to ground, told to by a line
+  //              from the chip that runs all the channels (an MCU)
+  //
+  // There is no copper on the machine's side but its own wide lines, and nothing else goes
+  // near them (`bare`). Beside the chip is a row of tiny switches that sets the board's address.
+  // u runs in from the edge and v along it, as in portRow. Each line knows its relay and its
+  // part in it (`relay`, `role`), for the current through it (makeAmbient). True if it fits.
+  function relayBank() {
+    const { wide, pitch, contacts, coil, terminal, body, guard, tell, driver, gate, source } = RELAY;
+    const size = RELAY_CHIP;
+    // (A smaller board keeps room for its power corner, which on a short one is hard to fit.)
+    for (const count of seenCols * seenRows >= 15000 ? [4, 3, 2] : seenRows < 70 ? [2] : [3, 2]) {
+      const across = (count - 1) * pitch + wide;
+      const c0 = Math.round((across - size) / 2); // v of the chip
+      const row = c0 + size + 8; // v of the switches' near edge
+      for (const gap of count > 2 ? [15, 10] : [10, 6]) { // for the lines to the chip to fan in
+        const u1 = driver[1] + 1 + gap; // u of the chip's near pins
+        for (const top of shuffle([true, false])) {
+          const length = top ? seenCols : seenRows;
+          if (across > length * 0.62) continue;
+          const spots = [];
+          for (let v0 = 4; v0 + across <= length - 5; v0 += 1) {
+            const at = (u, v) => (top ? [v0 + v, u] : [u, v0 + v]);
+            const box = boxOf([at(1, -2), at(u1 + size + 4, Math.max(across + 2, row + 6))]);
+            if (box.x1 < seenCols - 3 && box.y1 < seenRows - 3 && spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, 1)) spots.push(at);
+          }
+          if (!spots.length) continue;
+          const at = spots[randInt(0, spots.length - 1)];
+          const into = top ? [0, 1] : [1, 0];
+          const back = scale(into, -1);
+          const chip = makeChip(...Object.values(boxOf([at(u1 + 1, c0), at(u1 + 1 + size, c0 + size)])).slice(0, 2), size, size, true);
+          addPart(chip, claimName('MCU'));
+          const channels = Array.from({ length: count }, (_, i) => {
+            const pin = (u, v) => at(u, i * pitch + v);
+            const both = (u) => coil.map((v) => pin(u, v)); // on the coil's two lines
+            const part = (type, u0, v0, uEnd, vEnd, near, far) => {
+              const made = makePower(type, [pin(u0, v0), pin(uEnd, vEnd)], [{ out: back, pins: near }, { out: into, pins: far }]);
+              addPart(made);
+              return made;
+            };
+            const screws = {
+              kind: 'slot', type: 'terminal', fixed: true, ...boxOf([pin(0, 0), pin(terminal, wide)]),
+              sides: [{ out: into, pins: contacts.map((v) => pin(terminal + 1, v)) }], label: '',
+            };
+            addPart(screws, `CH${i + 1}`);
+            // Its name goes between its wide lines, where there is always room for it.
+            notes.push({ text: screws.label, places: [[8, 2.5], [8, 5.5]].map(([u, v]) => scale(pin(u, v), CELL)) });
+            const relay = part('relay', body[0], 0, body[1], wide, contacts.map((v) => pin(body[0] - 1, v)), both(body[1] + 1));
+            const diode = part('flyback', guard, coil[0], guard, coil[1], both(guard - 1), both(guard + 1));
+            const light = part('tell', tell, coil[0], tell, coil[1], both(tell - 1), both(tell + 1));
+            // The light itself is by the switched line, its resistor by the supply.
+            light.lamps = [{ type: 'led', hue: 2, driver: light, ...boxOf([pin(tell, coil[1] - 1), pin(tell, coil[1] - 1)]) }];
+            const fet = part('driver', driver[0], gate, driver[1], source, [pin(driver[0] - 1, coil[1])], [pin(driver[1] + 1, gate), pin(driver[1] + 1, source)]);
+            // A line straight in or out from one part to the next.
+            const line = (from, a, to, b, role, more) => {
+              const cells = cellsOf([a, b]);
+              claimTrace(grid, cells);
+              return Object.assign(addTrace(cells, from, to, !to), { relay: i, role }, more);
+            };
+            contacts.forEach((v, k) => line(relay, pin(body[0] - 1, v), screws, pin(terminal + 1, v), RELAY_POLES[k], { supply: RELAY_POLES[k] === 'com' }));
+            // The way the coil's current goes, each stretch passing it on to the next: up from
+            // the supply, through the coil and back out to the transistor, and to ground.
+            const [plus, minus] = coil;
+            const way = [
+              line(light, pin(tell + 1, plus), null, pin(tell + 3, plus), 'supply', { supply: true }),
+              line(light, pin(tell - 1, plus), diode, pin(guard + 1, plus), 'coil'),
+              line(diode, pin(guard - 1, plus), relay, pin(body[1] + 1, plus), 'pull'),
+              line(relay, pin(body[1] + 1, minus), diode, pin(guard - 1, minus), 'coil'),
+              line(diode, pin(guard + 1, minus), light, pin(tell - 1, minus), 'coil'),
+              line(light, pin(tell + 1, minus), fet, pin(driver[0] - 1, minus), 'coil'),
+              line(fet, pin(driver[1] + 1, source), null, pin(driver[1] + 3, source), 'ground'),
+            ];
+            way.forEach((trace, k) => { trace.next = way[k + 1]; });
+            return { screws, fet };
+          });
+          chip.port = channels[0].screws;
+          // The chip's lines to the transistors, the middle ones first so that they nest.
+          const first = c0 + 1 + Math.floor((size - 1 - (count * 2 - 1)) / 2);
+          let net = null;
+          for (const i of channels.map((_, k) => k).sort((a, b) => Math.abs(a - (count - 1) / 2) - Math.abs(b - (count - 1) / 2))) {
+            const points = route(at(u1, first + i * 2), back, at(driver[1] + 1, i * pitch + gate), into, budget);
+            if (!points) continue;
+            claimTrace(grid, points);
+            const trace = addTrace(points, chip, channels[i].fet, false);
+            net = net || trace;
+            Object.assign(trace, { relay: i, role: 'gate', net });
+          }
+          // The address switches: each joins its line to ground or leaves it open.
+          const along = top ? [1, 0] : [0, 1]; // the way v runs
+          const [near, far] = [row - 1, row + 4].map((v) => [...ADDRESS].map((_, k) => at(u1 + k * 2, v)));
+          const dip = { kind: 'passive', type: 'dip', ...boxOf([at(u1 - 1, row), at(u1 + ADDRESS.length * 2 - 1, row + 3)]), sides: [{ out: scale(along, -1), pins: near }, { out: along, pins: far }], label: '', set: ADDRESS };
+          addPart(dip, 'ADDR');
+          const bus = wire(chip, near.map((_, k) => at(u1 + 3 + k, c0 + size + 1)), along, dip, near, scale(along, -1));
+          for (const trace of bus) trace.flow = 'press';
+          for (const pin of far) stub(dip, pin, along);
+          bare.push(boxOf([at(0, -2), at(Math.round((body[0] + body[1]) / 2), across + 2)]));
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   // Keeps the free cells of a box for good: nothing else is laid there. Returns them.
   function hold({ x0, y0, x1, y1 }) {
     const cells = [];
@@ -2074,7 +2199,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   function edgeConnectors(most, top) {
     const makers = kind === 'laptop' ? [ribbon, ribbon] : [
       (edge) => sataPorts(roomy && random() < 0.7 ? 2 : 1, edge),
-      ...(roomy ? [mainPower] : []),
+      ...(roomy && kind !== 'control' ? [mainPower] : []), // (a control board's supply comes in by its power corner)
     ];
     let made = 0;
     for (const maker of shuffle(makers)) {
@@ -2715,6 +2840,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     // small window the power corner may then have no room, and that one matters more.
     const first = set.card && !cramped && seenCols >= CARD_COLS && seenCols * seenRows >= PORT_ROOM;
     if (first) portsOnTop = cardEdge();
+    // A control board's relays go before it as well: they need a whole stretch of one edge.
+    if (kind === 'control') relayBank();
     power = powerCorner();
     if (set.card && !first) portsOnTop = cardEdge();
     const ports = parts.length;
@@ -2737,7 +2864,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     // 2026), and on a big one a slot for a card beside it, not always the same one. Slots
     // without a drive are only for a board with no room to lay one flat.
     const pairs = roomy ? shuffle(['PCIE X16', 'PCIE X4', 'PCIE X1']).map((name) => [name, 'M.2']) : [];
-    expansion(kind === 'laptop' ? [['M.2']] : [...pairs, ['M.2'], ...(roomy ? [['PCIE X4']] : []), ['PCIE X1']], portsOnTop);
+    expansion(kind === 'laptop' || kind === 'control' ? [['M.2']] : [...pairs, ['M.2'], ...(roomy ? [['PCIE X4']] : []), ['PCIE X1']], portsOnTop);
   };
   const radio = kind === 'router' || kind === 'laptop' ? () => radioGroup(kind === 'router') : null;
   // What makes it the kind of board it is (KINDS). On a smaller one a radio comes before
@@ -2933,10 +3060,11 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     ports: seenCols * seenRows < PORT_ROOM || (parts.some((part) => part.kind === 'port') && parts.some((part) => part.type === 'reg')
       && (!radio || frames.length > 0) && (kind !== 'server' || (parts.some((part) => part.label === 'BMC') && (!roomy || parts.some((part) => part.label === 'FLASH'))))
       && (!set.card || seenCols < CARD_COLS || parts.some((part) => part.type === 'edge'))
+      && (kind !== 'control' || (parts.some((part) => part.type === 'relay') && parts.some((part) => part.label === CONTROLLER)))
       && (!roomy || kind === 'router' || (set.card && seenCols < CARD_COLS) || parts.some((part) => part.type === 'm2'))),
     // (The power corner goes in first on every other kind, so it only ever comes out short, or
-    // not at all, on a card.)
-    powered: !set.card || (parts.some((part) => part.label === CONTROLLER) && parts.filter((part) => part.type === 'fet').length > 2),
+    // not at all, on a card. On a control board it may have to do with two phases.)
+    powered: kind === 'control' ? parts.some((part) => part.type === 'fet') : !set.card || (parts.some((part) => part.label === CONTROLLER) && parts.filter((part) => part.type === 'fet').length > 2),
     open: shutIn({ chips: parts, traces }).length === 0 && portsCutOff({ chips: parts, traces }).length === 0,
   };
   finish(parts.slice());
@@ -3070,6 +3198,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
 function widthOf(trace) {
   if (trace.signal !== 'power' || trace.heroSide) return SIGNAL;
   const { chip, end } = trace;
+  if (trace.role) return RELAY_POLES.includes(trace.role) ? COPPER.phase : COPPER.decoupling;
   if (chip.type === 'plug' || (chip.type === 'atx' && !trace.inside) || chip.type in INPUT_PARTS || (['can', 'reg'].includes(chip.type) && !end)) return COPPER.supply;
   if (chip.type === 'cell') return COPPER.battery;
   return chip.kind === 'power' ? COPPER.phase : COPPER.decoupling;
