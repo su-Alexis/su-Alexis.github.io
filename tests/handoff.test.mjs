@@ -90,7 +90,8 @@ test('red missions are wired: known seat and targets, flags, and handoff slots t
     assert.deepEqual([...mission.provides].sort(), mission.handoff.map((slot) => slot.slot).sort(), `${mission.id} provides`);
     for (const slot of mission.handoff) for (const id of slot.evidence || []) ok(EVIDENCE_IDS.includes(id), `${slot.slot} ${id}`);
   }
-  assert.deepEqual(missionsFor('parrot01').map((mission) => mission.id), ['red-1', 'red-2']);
+  // parrot01 also seats Spray and pray's red act (spray-1).
+  assert.deepEqual(missionsFor('parrot01').map((mission) => mission.id), ['red-1', 'red-2', 'spray-1']);
 });
 
 test("every slot Blue 1 expects is provided by a red mission", () => {

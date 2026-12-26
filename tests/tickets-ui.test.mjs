@@ -75,7 +75,8 @@ function setup(t, seat = 'parrot01') {
   };
 }
 
-const red = missionsFor('parrot01');
+// Red 1 and Red 2 (parrot01 also seats Spray and pray's red act, tested elsewhere).
+const red = missionsFor('parrot01').filter((mission) => /^red-\d$/.test(mission.id));
 const readyFlags = (mission) => [...mission.requires, ...mission.objectives.filter((objective) => !objective.when.report).map((objective) => `m-${mission.id}-${objective.id}`)];
 
 test('Tickets locks reports, preserves drafts and hints, and releases its subscription', (t) => {

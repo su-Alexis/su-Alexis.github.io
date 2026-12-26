@@ -132,14 +132,17 @@ assets/js/data/missions/red-1.js
 assets/js/data/missions/red-2.js
 assets/js/data/missions/blue-1.js
 assets/js/data/missions/phish-1.js
+assets/js/data/missions/spray-1.js
 assets/js/features/scenario.js
 assets/js/data/scenarios/index.js
 assets/js/data/scenarios/web01.js
 assets/js/data/scenarios/mail01.js
 assets/js/data/scenarios/router01.js
+assets/js/data/scenarios/dc01.js
 assets/js/features/mail.js
 assets/js/features/mail-tools.js
 assets/js/features/hookline.js
+assets/js/features/winevents.js
 assets/js/data/mail.js
 assets/js/ui/theme.js
 assets/js/ui/rm-rf.js
