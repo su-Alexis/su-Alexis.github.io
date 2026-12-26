@@ -91,6 +91,7 @@ function reportResult(event) {
   // (lab-restore apply), so the result carries the target's state just after it.
   if (Array.isArray(event.evidence) && event.evidence.length) addEvidence(event.evidence);
   if (event.effect) setFixture(event.effect.vm, event.effect.fixture, event.effect.value);
+  for (const change of Array.isArray(event.effects) ? event.effects : []) setFixture(change.vm, change.fixture, change.value);
   const target = typeof event.target === 'string' ? event.target : event.seat;
   const result = observe(missionFlags(), { ...event, state: scenarioStateOf(target, scenarioFlags()) }, { scenario: scenarioFlags(), hasFile, files: filesIn });
   if (!result.flags.length) return;

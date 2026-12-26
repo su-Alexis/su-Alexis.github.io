@@ -29,6 +29,11 @@ test('Gone phishing is a two-act mission on both seats that ends on blue and ope
   assert.equal(missionView(OPEN, PHISH).open, true);
 });
 
+test('step ids are unique across both acts (their flags would collide)', () => {
+  const ids = PHISH.objectives.map((objective) => objective.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
 test("the scope step ticks from ubuntu-red's real shell, and only from there", () => {
   const red = bootGuest(VMS.find((vm) => vm.id === 'ubuntu-red'));
   let flags = [...OPEN];
@@ -39,8 +44,9 @@ test("the scope step ticks from ubuntu-red's real shell, and only from there", (
 });
 
 test('Act 2 waits for Act 1, but an early action is remembered and ticks when its turn comes', () => {
-  // Before Act 1 is done, opening Mail on the blue desk only leaves an -early flag.
-  const early = observe(OPEN, { seat: 'ubuntu-blue', type: 'app', value: 'mail' });
+  // Before Act 1 is done, reading the lure's original on the blue desk only leaves an
+  // -early flag.
+  const early = observe(OPEN, { seat: 'ubuntu-blue', type: 'opened', value: 'mail/lure/source' });
   assert.deepEqual(early.flags, [flag('report-early')]);
   assert.deepEqual(early.completed, []);
   assert.equal(missionView([...OPEN, ...early.flags], PHISH).acts[1].open, false);
@@ -49,18 +55,19 @@ test('Act 2 waits for Act 1, but an early action is remembered and ticks when it
   const others = stepsOf('red').filter((objective) => objective.id !== 'scope').map((objective) => flag(objective.id));
   const close = observe([...OPEN, ...others, ...early.flags], ROE);
   assert.ok(close.flags.includes(flag('scope')));
-  assert.ok(close.flags.includes(flag('report')), 'the remembered step ticked');
-  // Act 1 closed and named Act 2 as next (Act 2 may close too while it has one step).
-  assert.deepEqual([close.acts[0].act.id, close.acts[0].next.id], ['red', 'blue']);
+  assert.ok(close.flags.includes(flag('report-seen')), "the remembered step's questions opened");
+  assert.deepEqual(close.asked.map(({ objective }) => objective.id), ['report']);
+  // Act 1 closed and named Act 2 as next.
+  assert.deepEqual(close.acts.map(({ act, next }) => [act.id, next && next.id]), [['red', 'blue']]);
   const view = missionView([...OPEN, ...others, ...early.flags, ...close.flags], PHISH);
   assert.deepEqual(view.acts.map((act) => [act.id, act.open]), [['red', true], ['blue', true]]);
   assert.equal(view.acts[0].done, true);
 });
 
 test('an action that never met its step is not remembered, and closed missions remember nothing', () => {
-  assert.deepEqual(observe(OPEN, { seat: 'ubuntu-blue', type: 'app', value: 'files' }).flags, []);
-  assert.deepEqual(observe(OPEN, { seat: 'ubuntu-red', type: 'app', value: 'mail' }).flags, [], 'the blue step from the red seat');
-  assert.deepEqual(observe([], { seat: 'ubuntu-blue', type: 'app', value: 'mail' }).flags, [], 'not open before Blue 1');
+  assert.deepEqual(observe(OPEN, { seat: 'ubuntu-blue', type: 'opened', value: 'mail/welcome' }).flags, []);
+  assert.deepEqual(observe(OPEN, { seat: 'ubuntu-red', type: 'opened', value: 'mail/lure/source' }).flags, [], 'the blue step from the red seat');
+  assert.deepEqual(observe([], { seat: 'ubuntu-blue', type: 'opened', value: 'mail/lure/source' }).flags, [], 'not open before Blue 1');
 });
 
 test('Blue 1 keeps its strict order: it remembers nothing (no -early flags, early reads dropped)', () => {

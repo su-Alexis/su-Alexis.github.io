@@ -236,6 +236,21 @@ test('Gone phishing on ubuntu-blue: Act 1 one line, Act 2 listed but waiting, wi
   assert.ok(open[1].findAll((node) => node.className === 'fm-button tk-hint').length > 0);
 });
 
+test('a Gone phishing step whose VM is off says so in Tickets, and stops once it is on', (t) => {
+  const app = setup(t, 'ubuntu-blue');
+  let mailOn = false;
+  app.guest.running = (id) => id !== 'mail01' || mailOn;
+  const red = missionsFor('ubuntu-red')[0];
+  addMissionFlags(['m-blue-1-done', ...red.objectives.filter((objective) => objective.act === 'red').map((objective) => `m-phish-1-${objective.id}`)]);
+  app.all('tk-row').find((node) => node.children[0].textContent === '#1046').click();
+  const off = () => app.all('tk-locked').filter((node) => node.textContent === 'mail01 is powered off. Power it on from the hypervisor library.');
+  // The filter, purge and contain steps need mail01; the block step needs mail01 and router01 (on here).
+  assert.ok(off().length >= 3);
+  mailOn = true;
+  addMissionFlags(['m-phish-1-report-seen']);
+  assert.equal(off().length, 0);
+});
+
 test('the browser entry module imports with its mission and desktop dependencies', async () => {
   globalThis.window = {};
   const layer = await import('../site/assets/js/layers/layer2.js');

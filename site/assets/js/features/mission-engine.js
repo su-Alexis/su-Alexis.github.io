@@ -30,7 +30,9 @@
 // reward, closing, and optionally (the red missions' format, owner-written):
 //   requires     flags that must be set before the mission moves (an earlier mission)
 //   scenario     the machine whose state it reads (completeWhen.state)
-//   completeWhen { allObjectives, state, evidence (all seen), report (its report done) }
+//   scenarios    instead, several machines (Gone phishing: mail01 and router01); then
+//                labStates and completeWhen.states name each machine's fixtures
+//   completeWhen { allObjectives, state, states, evidence (all seen), report (its report done) }
 //   report       { id, seat, questions: [{ id, options: [{ value }], answer, multiple }] }
 //   reward       { unlock (a VM id, or a list of them), requires? (flags that must all be
 //                set to grant it) }
@@ -119,7 +121,11 @@ const doneFlag = (mission) => `m-${mission.id}-done`;
 const hasReport = (mission) => Boolean(mission.report && Array.isArray(mission.report.questions));
 const earlyFlag = (mission, objective) => `m-${mission.id}-${objective.id}-early`;
 // Whether an early action is remembered for this step (see remember at the top).
-const remembers = (mission, objective) => mission.remember === true && !(objective.when && (objective.when.labState || objective.when.preserved));
+const remembers = (mission, objective) => mission.remember === true && !(objective.when && (objective.when.labState || objective.when.labStates || objective.when.preserved));
+// The scenario machines a mission reads: its scenarios, or its one scenario.
+const machinesOf = (mission) => (Array.isArray(mission.scenarios) ? mission.scenarios : typeof mission.scenario === 'string' ? [mission.scenario] : []);
+// Whether every machine's named fixtures hold right now ({ vm: { fixture: state } }).
+const statesHold = (wanted, scenario) => Object.entries(wanted || {}).every(([vm, fixtures]) => stateMatches(fixtures, stateOf(vm, scenario)));
 
 // ---------- Acts (two-act missions) ----------
 const actsOf = (mission) => (Array.isArray(mission.acts) && mission.acts.length ? mission.acts : null);
@@ -185,6 +191,7 @@ const stateMatches = (wanted, state) => Object.entries(wanted || {}).every(([key
 //   lookup   true: any name lookup that answered (nslookup)
 //   labState the mission's scenario machine's fixtures right now, whatever the event or
 //            seat (a fix counts once it holds)
+//   labStates the same for several machines: { vm: { fixture: state } } (Gone phishing)
 //   preserved { dir, holds }: files in that folder on the seat hold every item in holds,
 //            { fixture, state } (a copy of that version) or { kind } (a copy of a log line
 //            of that evidence kind); context.files(vm, path) lists the folder
@@ -192,6 +199,7 @@ function meets(mission, objective, result, have, context) {
   if (!result) return false;
   const when = objective.when || {};
   if (when.labState) return when.match === 'all' && stateMatches(when.labState, stateOf(mission.scenario, list(context.scenario)));
+  if (when.labStates) return when.match === 'all' && statesHold(when.labStates, list(context.scenario));
   if (!(when.seats || [objectiveSeat(mission, objective)]).includes(result.seat)) return false;
   if (result.type === 'report') return when.match === 'all' && meetsByReport(mission, when, result, context);
   if (result.type === 'answer') return false;
@@ -245,9 +253,11 @@ function preservedHolds(mission, preserved, seat, context) {
   if (typeof context.files !== 'function') return false;
   const files = list(context.files(seat, fillUser(seat, preserved.dir))).filter((file) => file && typeof file.content === 'string');
   const scenario = list(context.scenario);
+  // An item names its machine (vm) when the mission reads several (Gone phishing).
   return list(preserved.holds).every((item) => files.some((file) => {
-    if (item.fixture) return stateForText(FIXTURES.find((entry) => entry.vm === mission.scenario && entry.id === item.fixture), file.content) === item.state;
-    if (item.kind) return kindLines(mission.scenario, item.kind, scenario).some((line) => file.content.includes(line));
+    const vm = item.vm || mission.scenario;
+    if (item.fixture) return stateForText(FIXTURES.find((entry) => entry.vm === vm && entry.id === item.fixture), file.content) === item.state;
+    if (item.kind) return kindLines(vm, item.kind, scenario).some((line) => file.content.includes(line));
     return false;
   }));
 }
@@ -260,6 +270,7 @@ function complete(mission, have, context) {
   if (!when) return true;
   const scenario = list(context.scenario);
   if (when.state && !stateMatches(when.state, stateOf(mission.scenario, scenario))) return false;
+  if (when.states && !statesHold(when.states, scenario)) return false;
   if (list(when.evidence).some((id) => !scenario.includes(id))) return false;
   if (when.report && !have.has(reportFlag(mission))) return false;
   return true;
@@ -370,13 +381,13 @@ function wrongAnswers(questions, answers) {
 //            { fixed: [values], addIfDenied?: { value, seatOf: [kinds] } }  plus value
 //            when the scenario machine's firewall denies one of those kinds' seats
 // desk: the seat the questions are asked on (the defender's desk), never a suspect.
-const evidenceOf = (mission, kinds, scenario, desk) => EVIDENCE.filter((entry) => entry.vm === mission.scenario
+const evidenceOf = (mission, kinds, scenario, desk) => EVIDENCE.filter((entry) => machinesOf(mission).includes(entry.vm)
   && list(kinds).includes(entry.kind.id) && entry.seat.id !== desk && scenario.includes(entry.id));
 const seatsOf = (mission, kinds, scenario, desk) => [...new Set(evidenceOf(mission, kinds, scenario, desk).map((entry) => entry.seat.id))];
 
 function optionsFor(mission, source) {
   if (Array.isArray(source)) return source;
-  const others = VMS.filter((vm) => vm.id !== mission.scenario);
+  const others = VMS.filter((vm) => !machinesOf(mission).includes(vm.id));
   if (source === 'addresses') return others.map((vm) => ({ value: vm.ip, label: vm.ip }));
   if (source === 'vms') return others.map((vm) => ({ value: vm.id, label: vm.id }));
   if (source === 'accounts') return ACCOUNTS.map((name) => ({ value: name, label: name }));
