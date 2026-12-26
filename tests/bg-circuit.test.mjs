@@ -1118,6 +1118,15 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
       const into = board.traces.filter((t) => t.end === slot);
       // (An M.2 slot's go on to the drive in it: the next test.)
       assert.ok(board.traces.every((t) => t.chip !== slot || onCard(t)) && into.every((t) => t.pair), `paired lines and nothing else, ${where}`);
+      // A graphics card's own drive is on lanes of the slot the card goes in: straight from its
+      // contacts, and what the other board sends has been through capacitors there already.
+      if (board.kind === 'graphics') {
+        const [edge] = typed(board, 'edge');
+        assert.ok(into.length === 4 && into.every((t) => t.chip === edge), `from the contacts, ${where}`);
+        assert.deepEqual([slot, edge].map((to) => into.filter((t) => t.toward === to).length), [2, 2], `half each way, ${where}`);
+        assert.equal(new Set(into.map((t) => t.tone)).size, 1, `one colour, ${where}`);
+        continue;
+      }
       const rows = [...new Set(into.map((t) => t.chip).filter((part) => part.type === 'coupling'))];
       const back = into.filter((t) => t.chip.type !== 'coupling');
       assert.equal(rows.length, 1, `one row of capacitors, ${where}`);
@@ -1148,8 +1157,9 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
   }
   assert.deepEqual(Object.keys(seen).sort(), ['M.2', 'PCIE X1', 'PCIE X16', 'PCIE X4'], JSON.stringify(seen));
   // Owner request, December 25, 2026: a desktop's board had come up without a drive. (Not
-  // asked of a smaller one, which cannot always lay one flat.)
-  for (const board of roomyBoards) assert.equal(board.chips.some((part) => part.type === 'm2'), !['router', 'graphics'].includes(board.kind), `a drive on every full-size board but a router's or a card, ${board.where}`);
+  // asked of a smaller one, which cannot always lay one flat.) A graphics card has one as well
+  // since the owner missed it there too, the same day.
+  for (const board of roomyBoards) assert.equal(board.chips.some((part) => part.type === 'm2'), board.kind !== 'router', `a drive on every full-size board but a router's, ${board.where}`);
 });
 
 // Owner request, December 25, 2026: an empty M.2 slot looked odd, so there is a drive in it.
@@ -1200,7 +1210,7 @@ test('a slot\'s data goes out on its own pairs and comes back on the others', ()
     for (let t = 0; t < 40 * 20; t += 1) traffic.tick(0.05);
     for (const { from, to, cause } of traffic.log) {
       if (to.type === 'pcie' || to.type === 'm2') {
-        assert.equal(from.type, 'coupling', 'through the capacitors by whichever end sends it');
+        assert.equal(from.type, board.kind === 'graphics' && !from.onCard ? 'edge' : 'coupling', 'through the capacitors by whichever end sends it');
         moved.out += 1;
       }
       if (from.type === 'pcie') {
@@ -1806,9 +1816,9 @@ test('each kind of board has only the parts that belong on it', () => {
     laptop: ['pcie', 'sata', 'atx', 'header', 'lan', 'antenna', 'digits', 'BMC', 'SWITCH', 'NIC', 'edge', 'dp', 'vram'],
     server: ['hdmi', 'antenna', 'coax', 'ribbon', 'digits', 'SWITCH', 'RADIO', 'GPU', 'CODEC', 'edge', 'dp', 'vram'],
     router: ['usb', 'hdmi', 'slot', 'sata', 'atx', 'fan', 'coax', 'ribbon', 'digits', 'BMC', 'GPU', 'CODEC', 'dp', 'vram'],
-    graphics: ['usb', 'lan', 'pcie', 'm2', 'sata', 'atx', 'antenna', 'coax', 'ribbon', 'digits', 'cell', 'button', 'BMC', 'SIO', 'SoC', 'SWITCH', 'NIC', 'RADIO', 'CODEC', 'PHY', 'HUB', 'CPU_FAN'],
+    graphics: ['usb', 'lan', 'pcie', 'sata', 'atx', 'antenna', 'coax', 'ribbon', 'digits', 'cell', 'button', 'BMC', 'SIO', 'SoC', 'SWITCH', 'NIC', 'RADIO', 'CODEC', 'PHY', 'HUB', 'CPU_FAN'],
   };
-  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'], graphics: ['hdmi', 'dp', 'edge', 'vram', 'GPU', 'fan'] };
+  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'], graphics: ['hdmi', 'dp', 'edge', 'vram', 'GPU', 'fan', 'm2'] };
   for (const board of [...desktops, ...edgeBoards, ...narrowBoards]) for (const what of never[board.kind]) assert.ok(!has(board, what), `no ${what} on a ${board.kind}'s`);
   for (const [kind, odd] of [['server', /AUDIO|LPT/], ['router', /AUDIO|LPT|FPANEL|USB/], ['graphics', /AUDIO|LPT|FPANEL|USB|COM/]]) {
     for (const board of ofKind(kind)) for (const { text } of board.print.texts.filter((one) => /^J\d+ /.test(one.text))) assert.doesNotMatch(text, odd, `on a ${kind}'s`);
@@ -2037,7 +2047,14 @@ test('a graphics card has its gold contacts along one real edge and its ports al
     // Nothing runs through the contacts or past their ends, and there is no copper by them.
     const pour = new Set(board.pours.map((point) => `${point}`));
     for (let x = edge.x0 - 1; x <= edge.x1 + 1; x += 1) for (let y = edge.y0 - 1; y <= edge.y1 + 1; y += 1) assert.ok(!pour.has(`${[x, y]}`), 'bare board');
-    const mine = new Set([supply, ...got, ...sent]);
+    // Its drive, on a full-size one, has the lanes at the far end, which the GPU leaves free,
+    // but not the short contact there: that only says there is a card in.
+    const [slot] = typed(board, 'm2');
+    assert.equal(Boolean(slot), gpu.vram.length === 4, `a drive on a big one, ${board.where}`);
+    const stored = slot ? linesFrom(board, edge, slot) : [];
+    const length = Math.max(edge.x1 - edge.x0, edge.y1 - edge.y0) * PX;
+    for (const t of stored) assert.ok(along(t.points[0]) > length / 2 && along(t.points[0]) <= length - 2 * PX, 'the last of the contacts but the short one');
+    const mine = new Set([supply, ...got, ...sent, ...stored]);
     for (const trace of board.traces.filter((t) => !mine.has(t))) {
       for (const [x, y] of spreadOut(trace)) assert.ok(x < edge.x0 || y < edge.y0 || x > edge.x1 + out[0] || y > edge.y1 + out[1], `${trace.chip.ref} keeps out of it`);
     }

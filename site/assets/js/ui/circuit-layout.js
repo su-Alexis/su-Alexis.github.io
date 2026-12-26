@@ -206,6 +206,9 @@ const CARD_DEEP = 3; // and how far in from the edge a card's own gold contacts 
 const SUPPLY_CONTACTS = Object.freeze([0.6, 0, 1.9, 2]);
 // The memory round a graphics card's GPU (cardEdge): cells a side, and how many lines to each.
 const VRAM = Object.freeze({ size: 6, lines: 5 });
+// From that memory to a drive on the same card (planDrive), in cells: the solid copper round
+// the drive, and past it room for the lines from the GPU to the rest of the board.
+const DRIVE_ROOM = 7;
 const SLOT_HOSTS = ['SoC', 'FPGA', 'WAFF-1']; // chips that run them, if one of these names is left
 // The cards an M.2 socket takes, by how far off the post is that holds the far end down: the
 // name says how wide and how long the card is, in millimetres (22 by 30, 22 by 42), at 2 mm to
@@ -1582,7 +1585,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     return { name, spec, side, at, out, lanes, reach, v0, near, far, card, boxes };
   }
 
-  function laySlot(host, { name, spec, at, out, lanes, reach, v0, near, far, card }) {
+  function laySlot(host, { name, spec, at, out, lanes, reach, v0, near, far, card, jog }) {
     const pins = (u, list) => list.map((v) => at(u, v));
     if (card) {
       // Room for the card, on solid copper with some to spare round it.
@@ -1599,26 +1602,32 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     };
     addPart(slot, name);
     host.port = host.port || slot;
-    const { sent, got, net } = linkUp(host, slot, at, out, lanes, reach);
+    const { sent, got, net } = linkUp(host, slot, at, out, lanes, reach, jog);
     if (card) plugIn(slot, { at, out, sent, got, v0, long: spec.long, card, net });
   }
 
   // The pairs between a chip and a slot, or a card's own contacts: half of them each way, the
   // ones out through coupling capacitors by the chip that sends. `at`, `out`: as in planSlot.
-  function linkUp(host, slot, at, out, lanes, reach) {
+  // `jog`: given, it is a link with none of them, as its sender is on another board and has
+  // them there (planDrive), and it starts that many cells to one side of where it ends.
+  function linkUp(host, slot, at, out, lanes, reach, jog = null) {
     const pins = (u, list) => list.map((v) => at(u, v));
     const half = lanes.length / 2;
     const [sent, got] = random() < 0.5 ? [lanes.slice(0, half), lanes.slice(half)] : [lanes.slice(half), lanes.slice(0, half)];
-    const caps = couplingRow(at, 3, sent, out);
+    const caps = jog === null ? couplingRow(at, 3, sent, out) : null;
+    const start = (list) => pins(0, list.map((v) => v - (jog || 0)));
     const buses = [
-      wirePairs(host, pins(0, sent), caps, caps.sides[0].pins, out),
-      wirePairs(caps, caps.sides[1].pins, slot, pins(reach, sent), out),
-      wirePairs(host, pins(0, got), slot, pins(reach, got), out),
+      ...(caps ? [
+        wirePairs(host, start(sent), caps, caps.sides[0].pins, out),
+        wirePairs(caps, caps.sides[1].pins, slot, pins(reach, sent), out),
+      ] : [wirePairs(host, start(sent), slot, pins(reach, sent), out)]),
+      wirePairs(host, start(got), slot, pins(reach, got), out),
     ];
+    const back = buses.length - 1;
     buses.forEach((bus, i) => bus.forEach((trace) => {
       trace.net = buses[0]; // one colour for all of the slot's
-      trace.toward = i === 2 ? host : trace.end; // each pair only ever runs one way
-      if (i === 2) trace.lane += half; // so that what comes through the slot goes on on its own pairs
+      trace.toward = i === back ? host : trace.end; // each pair only ever runs one way
+      if (i === back) trace.lane += half; // so that what comes through the slot goes on on its own pairs
     }));
     return { sent, got, net: buses[0] };
   }
@@ -1635,6 +1644,10 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   //   GPU       a big chip, though well short of MKb<3
   //   memory    identical chips on its other two sides, all as far from it as each other, so
   //             that every line is as long as the next, with capacitors between
+  //   drive     on a full-size one, an M.2 drive past the memory (owner request, December 25,
+  //             2026). Rare, but there is a real card with one: its GPU leaves the far lanes of
+  //             the slot free, so the drive's pairs run straight from the contacts at that end,
+  //             not from the GPU, and the board the card goes in has the capacitors for them
   //
   // The window's top and left are the only real edges of the board (see the row of vias), so
   // it takes both. `at`: u, in from the ports' edge, and v, in from the contacts'. A small
@@ -1663,14 +1676,16 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
       const gu = caps + 6;
       const reach = gv - 2 - CARD_DEEP; // from the GPU's pins to the contacts
       if (reach < 8) continue;
-      const lane = gu + 1; // the first of the pairs between them
-      const start = lane - 8; // the contacts' near end: the pairs come right after the notch
       const gap = randInt(6, 7); // from the GPU's pins to its memory's
       const far = size + gap + 2 + VRAM.size; // the memory's far side, from the GPU's near one
+      const lane = gu + 1; // the first of the pairs between the GPU and the contacts
+      const start = lane - 8; // the contacts' near end: the pairs come right after the notch
+      const drive = full ? planDrive(at, along, gu + far + DRIVE_ROOM, start + long) : null;
       const boxes = [
         boxOf([at(1, v0 - 1), at(gu, v0 + row + 1)]),
         boxOf([at(start - 2, 0), at(start + long + 2, CARD_DEEP + 5)]),
         boxOf([at(gu - 1, CARD_DEEP + 1), at(gu + far, gv + far)]),
+        ...(drive ? drive.boxes.map(([box]) => box) : []),
       ];
       if (boxes.some(({ x0, y0, x1, y1 }) => x1 > seenCols - 4 || y1 > seenRows - 4 || !spotIsFree(grid, x0, y0, x1, y1, 0))) continue;
 
@@ -1733,13 +1748,14 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
 
       const edge = {
         kind: 'slot', type: 'edge', fixed: true, ...boxOf([at(start, 0), at(start + long, CARD_DEEP)]),
-        sides: [{ out: along, pins: [...link.map((w) => at(lane + w, CARD_DEEP + 1)), at(start + 1, CARD_DEEP + 1)] }], label: '',
+        sides: [{ out: along, pins: [...link.map((w) => at(lane + w, CARD_DEEP + 1)), ...(drive ? drive.lanes.map((w) => drive.at(0, w - drive.jog)) : []), at(start + 1, CARD_DEEP + 1)] }], label: '',
         notch: at(start, 0), key: SLOT_KEY * CELL,
       };
       addPart(edge, full ? 'PCIE X16' : 'PCIE X8');
       // Every contact is as long as the ones in use, so nothing may run across their ends.
       for (let u = start; u <= start + long; u += 1) grid.set(...at(u, CARD_DEEP + 1), PART);
       linkUp(gpu, edge, (k, w) => at(lane + w, gv - 1 - k), scale(along, -1), link, reach);
+      if (drive) laySlot(edge, drive);
       // The supply. On a real card only the first three contacts on this side are 12 V, and
       // the fourth is ground, so its copper starts where those three end and stays well away
       // from the others (Alexis spotted it lying over all of them, December 25, 2026).
@@ -1758,6 +1774,26 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
       return top;
     }
     return null;
+  }
+
+  // Where a card's own drive goes (cardEdge), as planSlot has it for a chip's: its socket from
+  // `v0` on along the contacts, the drive lying away from them. Here u runs in from the ends of
+  // the contacts and v along them, and `end` is where they end: the drive has the last few, but
+  // for the very last, a short one that tells the other board there is a card in (drawContacts).
+  function planDrive(place, out, v0, end) {
+    const spec = SLOTS['M.2'];
+    const at = (u, v) => place(v, CARD_DEEP + 1 + u);
+    const lanes = Array.from({ length: spec.pairs }, (_, i) => v0 + 2 + i * PAIR_PITCH);
+    const jog = lanes[lanes.length - 1] - (end - 2);
+    const reach = Math.max(8, jog + randInt(4, 5));
+    const [near, far] = [reach + 1, reach + 1 + SLOT_DEEP];
+    const lengths = CARDS.slice(0, random() < 0.6 ? 2 : 1);
+    const card = { from: far + 1, to: far + 1 + lengths[lengths.length - 1][1], lengths };
+    const boxes = [
+      [boxOf([at(1, lanes[0] - Math.max(jog, 0) - 1), at(far, v0 + spec.long + PLATE_MARGIN)]), 0],
+      [boxOf([at(card.from, v0 - PLATE_MARGIN), at(card.to + PLATE_MARGIN + 1, v0 + spec.long + PLATE_MARGIN)]), 0],
+    ];
+    return { name: 'M.2', spec, at, out, lanes, reach, v0, near, far, card, boxes, jog };
   }
 
   // The drive in an M.2 socket (owner request, December 25, 2026): a small board of its own
@@ -2587,7 +2623,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   const room = seenCols * seenRows;
   const roomy = room >= 15000;
   // A router's network ports leave no need for slots, a laptop has none for tall cards, and a
-  // card goes in one itself.
+  // card goes in one itself (its drive came with its contacts: cardEdge).
   const slots = () => {
     if (kind === 'router' || set.card) return;
     // Every other board has a drive, as nearly all real ones do (owner request, December 25,
@@ -2773,11 +2809,11 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     // corner left no room for one on about one laptop board in sixty.) Not asked of a tall,
     // narrow window: one seldom fits there, and every layout tried costs time. The same goes
     // for a regulator, and for what makes it the kind of board it is. A full-size one but a
-    // router's or a card has its drive as well.
+    // router's has its drive as well.
     ports: seenCols * seenRows < PORT_ROOM || (parts.some((part) => part.kind === 'port') && parts.some((part) => part.type === 'reg')
       && (!radio || frames.length > 0) && (kind !== 'server' || (parts.some((part) => part.label === 'BMC') && (!roomy || parts.some((part) => part.label === 'FLASH'))))
       && (!set.card || seenCols < CARD_COLS || parts.some((part) => part.type === 'edge'))
-      && (!roomy || kind === 'router' || set.card || parts.some((part) => part.type === 'm2'))),
+      && (!roomy || kind === 'router' || (set.card && seenCols < CARD_COLS) || parts.some((part) => part.type === 'm2'))),
     // (The power corner goes in first on every other kind, so it only ever comes out short, or
     // not at all, on a card.)
     powered: !set.card || (parts.some((part) => part.label === CONTROLLER) && parts.filter((part) => part.type === 'fet').length > 2),
