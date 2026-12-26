@@ -17,6 +17,24 @@
 
 const RED_HOME = 'home/operator';
 
+// mail01's sender blocklist (Postfix check_sender_access) before and after the blue act
+// adds the look-alike domain; the parcel domain is an earlier, handled phish (the report
+// mailbox's "Handled" folder, data/mail.js).
+const SENDER_ACCESS = [
+  '# /etc/postfix/sender_access: senders mail01 refuses at the door.',
+  '# One domain or address per line, then REJECT. Rebuild the map after editing:',
+  '#   postmap /etc/postfix/sender_access',
+  'parcel-notice.test REJECT',
+].join('\n');
+// router01's extra dnsmasq options before and after the sinkhole (OpenWrt keeps the rest of
+// its DNS setup in /etc/config/dhcp).
+const DNSMASQ_CONF = [
+  '# /etc/dnsmasq.conf: extra options for the lab resolver.',
+  '# Restart dnsmasq after editing: /etc/init.d/dnsmasq restart',
+  'log-queries',
+  'log-facility=/tmp/dnsmasq.log',
+].join('\n');
+
 export const PHISH_1 = Object.freeze({
   id: 'phish-1',
   ticket: '1046',
@@ -78,7 +96,89 @@ export const PHISH_1 = Object.freeze({
     }),
   ]),
   content: Object.freeze({
+    dirs: Object.freeze([
+      Object.freeze({ vm: 'mail01', path: 'etc/postfix' }),
+    ]),
+    // The state mail01 and router01 keep in the shared scenario (features/scenario.js): what
+    // the red act changes and the blue act puts right. The first state is a fresh lab's.
+    fixtures: Object.freeze([
+      // The lure in the employee's mailbox, or moved to quarantine (doveadm move).
+      Object.freeze({ id: 'lure', vm: 'mail01', states: Object.freeze({ inbox: '', quarantined: '' }) }),
+      // The blocklist file, and whether Postfix's map was rebuilt from it (postmap).
+      Object.freeze({ id: 'senderAccess', vm: 'mail01', path: 'etc/postfix/sender_access', states: Object.freeze({ open: `${SENDER_ACCESS}\n`, blocked: `${SENDER_ACCESS}\nc0rp.example REJECT\n` }) }),
+      Object.freeze({ id: 'senderBlock', vm: 'mail01', states: Object.freeze({ off: '', on: '' }) }),
+      // The forwarding filter the red act adds to the employee's mailbox.
+      Object.freeze({ id: 'rule', vm: 'mail01', states: Object.freeze({ none: '', active: '', inactive: '' }) }),
+      // The employee's account (passwd -l locks it) and the stolen session (doveadm kick).
+      Object.freeze({ id: 'account', vm: 'mail01', states: Object.freeze({ active: '', locked: '' }) }),
+      Object.freeze({ id: 'sessions', vm: 'mail01', states: Object.freeze({ none: '', attacker: '' }) }),
+      // router01: the sinkhole line in dnsmasq.conf (address=/domain/ with no address makes
+      // dnsmasq answer NXDOMAIN for the domain and every name below it), and whether
+      // dnsmasq runs with it.
+      Object.freeze({ id: 'dnsmasqConf', vm: 'router01', path: 'etc/dnsmasq.conf', states: Object.freeze({ baseline: `${DNSMASQ_CONF}\n`, sinkhole: `${DNSMASQ_CONF}\naddress=/c0rp.example/\n` }) }),
+      Object.freeze({ id: 'dns', vm: 'router01', states: Object.freeze({ normal: '', sinkhole: '' }) }),
+    ]),
     files: Object.freeze([
+      // ---------- mail01: Corp's mail server ----------
+      Object.freeze({
+        vm: 'mail01',
+        path: 'home/admin/notes.txt',
+        content: [
+          'notes for mail01 (198.51.100.45)',
+          '- Corp mail: Postfix takes mail in on 25 and 587, Dovecot keeps the mailboxes (IMAP 993, filters on 4190)',
+          '- webmail on 443; mail.log is forwarded to the security desk (ubuntu-blue)',
+          '- refuse a sender: add it to /etc/postfix/sender_access, then postmap that file',
+          '- mailbox work: doveadm (search, move, who, kick, sieve)',
+        ].join('\n'),
+      }),
+      Object.freeze({
+        vm: 'mail01',
+        path: 'etc/postfix/main.cf',
+        content: [
+          '# /etc/postfix/main.cf (excerpt)',
+          'myhostname = mail01.corp.example',
+          'mydomain = corp.example',
+          'smtpd_tls_security_level = may',
+          'smtpd_sender_restrictions = check_sender_access hash:/etc/postfix/sender_access',
+          'mailbox_transport = lmtp:unix:private/dovecot-lmtp',
+        ].join('\n'),
+      }),
+      Object.freeze({
+        vm: 'mail01',
+        path: 'var/www/html/index.html',
+        content: '<!doctype html>\n<title>Corp webmail</title>\n<h1>Corp webmail (simulated)</h1>',
+      }),
+      // mail01's own earlier traffic; the trail's lines follow these (data/scenarios/mail01.js).
+      Object.freeze({
+        vm: 'mail01',
+        path: 'var/log/mail.log',
+        content: [
+          'Oct 10 09:05:41 mail01 postfix/pickup[1088]: 1B07C2D4: uid=1001 from=<comms@corp.example>',
+          'Oct 10 09:05:41 mail01 postfix/cleanup[1093]: 1B07C2D4: message-id=<20261010090541.1B07C2D4@corp.example>',
+          'Oct 10 09:05:41 mail01 postfix/qmgr[1102]: 1B07C2D4: from=<comms@corp.example>, size=1622, nrcpt=1 (queue active)',
+          'Oct 10 09:05:42 mail01 postfix/lmtp[1095]: 1B07C2D4: to=<analyst@corp.example>, orig_to=<all-staff@corp.example>, relay=mail01.corp.example[private/dovecot-lmtp], delay=0.2, dsn=2.0.0, status=sent (250 2.0.0 <analyst@corp.example> Saved)',
+          'Oct 10 09:31:17 mail01 dovecot: imap-login: Login: user=<analyst>, method=PLAIN, rip=198.51.100.20, lip=198.51.100.45, mpid=2210, TLS, session=<a81Qv0P1>',
+          'Oct 10 09:31:18 mail01 postfix/submission/smtpd[2214]: 6E2AF1B9: client=ws01.lab.example[198.51.100.20], sasl_method=PLAIN, sasl_username=analyst',
+          'Oct 10 09:31:18 mail01 postfix/qmgr[1102]: 6E2AF1B9: from=<analyst@corp.example>, size=2410, nrcpt=1 (queue active)',
+          'Oct 10 09:31:19 mail01 postfix/lmtp[2217]: 6E2AF1B9: to=<report-phish@corp.example>, relay=mail01.corp.example[private/dovecot-lmtp], delay=0.3, dsn=2.0.0, status=sent (250 2.0.0 <report-phish@corp.example> Saved)',
+          'Oct 10 16:40:12 mail01 postfix/pickup[1088]: 2C81A0F3: uid=1002 from=<labops@corp.example>',
+          'Oct 10 16:40:12 mail01 postfix/qmgr[1102]: 2C81A0F3: from=<labops@corp.example>, size=1480, nrcpt=1 (queue active)',
+          'Oct 10 16:40:13 mail01 postfix/lmtp[1101]: 2C81A0F3: to=<analyst@corp.example>, relay=mail01.corp.example[private/dovecot-lmtp], delay=0.2, dsn=2.0.0, status=sent (250 2.0.0 <analyst@corp.example> Saved)',
+          'Oct 11 08:02:44 mail01 dovecot: imap-login: Login: user=<analyst>, method=PLAIN, rip=198.51.100.20, lip=198.51.100.45, mpid=3011, TLS, session=<p02Lm8Xa>',
+        ].join('\n'),
+      }),
+      // ---------- router01: the lab resolver's earlier queries ----------
+      Object.freeze({
+        vm: 'router01',
+        path: 'tmp/dnsmasq.log',
+        content: [
+          'Oct 11 08:02:43 dnsmasq[812]: query[A] mail01.corp.example from 198.51.100.20',
+          'Oct 11 08:02:43 dnsmasq[812]: config mail01.corp.example is 198.51.100.45',
+          'Oct 11 08:15:12 dnsmasq[812]: query[A] web01.lab.example from 198.51.100.20',
+          'Oct 11 08:15:12 dnsmasq[812]: config web01.lab.example is 198.51.100.50',
+        ].join('\n'),
+      }),
+      // ---------- ubuntu-red: the red team's desk ----------
       Object.freeze({
         vm: 'ubuntu-red',
         path: `${RED_HOME}/rules-of-engagement.txt`,

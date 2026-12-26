@@ -27,7 +27,7 @@ import { ipconfig, ifconfig, ipCommand } from './netconfig.js';
 import { evidenceFrom, evidenceLines, fixtureText, fixturePaths, stateOf, forwardedFiles, forwardedFile, fixtureAt, stateForText, backupFiles, blocked, firewallRules } from './scenario.js';
 import { VMS } from '../data/commands.js';
 // Files missions put on their seats (a mission's content.files).
-import { seatFiles, missionCommands } from './mission-engine.js';
+import { seatFiles, seatDirs, missionCommands } from './mission-engine.js';
 
 // The network commands' pacing (owner request, October 11, 2026): their lines arrive over
 // time, like the real tools, through the console's streaming (each line's ms). Applied
@@ -97,6 +97,13 @@ function buildTree(vm, image) {
     const path = fill(dir, vm).split('/');
     tree.set(key(path), { path, dir: true });
   }
+  // Folders a mission adds for files the image has nowhere to keep (mail01's /etc/postfix),
+  // only below folders that exist.
+  for (const dir of seatDirs(vm.id)) {
+    const path = dir.split('/');
+    const parent = tree.get(key(path.slice(0, -1)));
+    if (parent && parent.dir && !tree.has(key(path))) tree.set(key(path), { path, dir: true });
+  }
   for (const [file, content] of Object.entries(image.files)) {
     const path = fill(file, vm).split('/');
     tree.set(key(path), { path, dir: false, content: fill(content, vm) });
@@ -111,7 +118,11 @@ function buildTree(vm, image) {
     for (let depth = 1; depth < path.length; depth += 1) {
       if (!tree.has(key(path.slice(0, depth)))) tree.set(key(path.slice(0, depth)), { path: path.slice(0, depth), dir: true });
     }
-    const content = sourceImage && Object.hasOwn(sourceImage.files, entry.source) ? fill(sourceImage.files[entry.source], source) : '';
+    // The source's own lines: its image's file, or the file a mission put on it (mail01's
+    // mail.log, router01's dnsmasq.log).
+    const missionFile = seatFiles(source.id).find((file) => file.path === entry.source);
+    const content = sourceImage && Object.hasOwn(sourceImage.files, entry.source) ? fill(sourceImage.files[entry.source], source)
+      : missionFile ? missionFile.content : '';
     tree.set(key(path), { path, dir: false, content });
   }
   // Mission files on this VM, and its scenario fixtures (their text comes from the

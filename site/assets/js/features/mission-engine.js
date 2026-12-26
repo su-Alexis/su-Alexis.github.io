@@ -32,7 +32,8 @@
 //   scenario     the machine whose state it reads (completeWhen.state)
 //   completeWhen { allObjectives, state, evidence (all seen), report (its report done) }
 //   report       { id, seat, questions: [{ id, options: [{ value }], answer, multiple }] }
-//   reward       { unlock, requires? (flags that must all be set to grant it) }
+//   reward       { unlock (a VM id, or a list of them), requires? (flags that must all be
+//                set to grant it) }
 //   content      { files: [{ vm, path, content }], pages, homeLink, fixtures, commands }
 // An objective's `when` (see meets()) and dependsOn (objectives that must be met first).
 //
@@ -333,7 +334,7 @@ export function observe(flags, event, context = {}) {
       set(doneFlag(mission));
       finished.push(mission);
       const reward = mission.reward || {};
-      if (typeof reward.unlock === 'string' && list(reward.requires).every((flag) => have.has(flag))) unlocks.push(reward.unlock);
+      if (list(reward.requires).every((flag) => have.has(flag))) unlocks.push(...rewardKeys(mission));
     }
   }
   return { flags: added, completed, asked, acts, finished, unlocks };
@@ -469,6 +470,12 @@ export function waitingOn(objective, running) {
   return list(objective && objective.needs).filter((id) => knownVm(id) && !isOn(id));
 }
 
+// The VMs whose keys a mission's reward grants (reward.unlock: one VM id or a list).
+export function rewardKeys(mission) {
+  const unlock = mission && mission.reward ? mission.reward.unlock : null;
+  return (typeof unlock === 'string' ? [unlock] : list(unlock)).filter((id) => knownVm(id));
+}
+
 // The missions played from a VM (their seat, or one of their acts' seats), in order.
 export const missionsFor = (vmId) => MISSIONS.filter((mission) => missionSeats(mission).includes(vmId));
 
@@ -479,6 +486,14 @@ export function missionCommands() {
   return MISSIONS.flatMap((mission) => list(own(mission.content, 'commands')))
     .filter((spec) => spec && typeof spec.name === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(spec.name) && knownVm(spec.target)
       && Array.isArray(spec.forms) && spec.forms.every((form) => Array.isArray(form.args) && form.args.every((word) => typeof word === 'string')));
+}
+
+// The folders missions add to a VM (content.dirs: [{ vm, path }]), paths below its root,
+// for files its image has no folder for (mail01's /etc/postfix).
+export function seatDirs(vmId) {
+  return MISSIONS.flatMap((mission) => list(own(mission.content, 'dirs')))
+    .filter((dir) => dir && dir.vm === vmId && typeof dir.path === 'string' && /^[a-z0-9._/-]+$/.test(dir.path))
+    .map((dir) => dir.path);
 }
 
 // The files missions put on a VM (content.files): [{ path, content }], paths below its

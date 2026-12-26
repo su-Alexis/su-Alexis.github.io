@@ -51,7 +51,7 @@ export const BLUE_1 = Object.freeze({
   briefing: Object.freeze([
     'web01 was noisy this morning. Find out who was here, what they touched, and shut the door.',
     'web01 forwards its logs to this desk, so you can read them under /var/log/remote/web01/ without logging in to it. Each step opens its questions here once you have looked at the right evidence.',
-    'Follow the incident-response order: understand what happened, preserve the evidence, then contain, fix and recover, and finally prove the fix holds. Closing the ticket earns the key for ubuntu-red.',
+    'Follow the incident-response order: understand what happened, preserve the evidence, then contain, fix and recover, and finally prove the fix holds. Closing the ticket earns the keys for ubuntu-red, mail01 and router01.',
   ]),
   objectives: Object.freeze([
     Object.freeze({
@@ -276,6 +276,8 @@ export const BLUE_1 = Object.freeze({
   ]),
   // Finished only while the fix still holds.
   completeWhen: Object.freeze({ state: FIXED }),
-  reward: Object.freeze({ unlock: 'ubuntu-red' }),
-  closing: 'Resolved: the source is identified, the evidence is kept, public restore is off and status.txt is restored. ubuntu-red is unlocked, so power it on from the hypervisor library.',
+  // ubuntu-red, and the two machines Gone phishing (#1046) needs besides: Corp's mail server
+  // and the lab's router (December 26, 2026).
+  reward: Object.freeze({ unlock: Object.freeze(['ubuntu-red', 'mail01', 'router01']) }),
+  closing: 'Resolved: the source is identified, the evidence is kept, public restore is off and status.txt is restored. ubuntu-red, mail01 and router01 are unlocked, so power them on from the hypervisor library.',
 });

@@ -20,7 +20,8 @@ const texts = (result) => result.lines.map((line) => line.text).join('\n');
 const TRAIL = ['e-web01-http-parrot01', 'e-web01-ssh-existing-denied-admin-parrot01', 'e-web01-ssh-invalid-denied-operator-parrot01'];
 
 test("web01's logs are forwarded to ubuntu-blue and match web01's own copies", () => {
-  assert.deepEqual(FORWARDED.map((entry) => [entry.to, entry.path, entry.vm, entry.source]), [
+  // web01's two logs, then mail01's and router01's (Gone phishing, tests/phish-1.test.mjs).
+  assert.deepEqual(FORWARDED.filter((entry) => entry.vm === 'web01').map((entry) => [entry.to, entry.path, entry.vm, entry.source]), [
     ['ubuntu-blue', 'var/log/remote/web01/auth.log', 'web01', 'var/log/auth.log'],
     ['ubuntu-blue', 'var/log/remote/web01/apache2/access.log', 'web01', 'var/log/apache2/access.log'],
   ]);

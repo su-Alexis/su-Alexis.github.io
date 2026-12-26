@@ -40,7 +40,7 @@ import { PUZZLES } from '../data/puzzles.js';
 import { createVmWindow, createFirmware } from '../ui/windows-ui.js';
 import { mountWinbowsDesktop, mountParrotDesktop, mountUbuntuDesktop, mountUbuntuServer, mountSerialConsole, shutdownScreen } from '../ui/guest-desktop.js';
 import { readVms, writeVms, readVmFiles, writeVmFiles, vmFilesFit } from '../ui/vm-session.js';
-import { observe, objectiveSeat } from '../features/mission-engine.js';
+import { observe, objectiveSeat, rewardKeys } from '../features/mission-engine.js';
 import { missionFlags, addMissionFlags, unlockGuests, scenarioFlags, addEvidence, setFixture, progressChanged } from '../ui/lab-progress.js';
 import { stateOf as scenarioStateOf } from '../features/scenario.js';
 
@@ -129,7 +129,8 @@ function reportResult(event) {
   }
   if (result.unlocks.length) unlockGuests(result.unlocks);
   for (const mission of result.finished) {
-    const key = result.unlocks.includes(mission.reward && mission.reward.unlock) ? ` Key for ${mission.reward.unlock} granted.` : '';
+    const keys = rewardKeys(mission).filter((id) => result.unlocks.includes(id));
+    const key = keys.length ? ` Key${keys.length > 1 ? 's' : ''} for ${keys.join(', ')} granted.` : '';
     notify(`Ticket #${mission.ticket} resolved.${key}`);
   }
   refreshGuests([]);

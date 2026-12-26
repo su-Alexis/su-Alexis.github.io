@@ -99,7 +99,12 @@ export const VMS = Object.freeze([
   // Servers and devices (owner, October 9, 2026): targets first, playable where a mission says.
   vm('dc01', 'winserver', 'domain controller', 'Administrator', '198.51.100.40', 'a domain mission (to be written)', { dnsSuffix: 'corp.example', netbios: 'CORP' }),
   vm('web01', 'ubuntuserver', 'web server', 'admin', '198.51.100.50', 'a web mission (to be written)'),
-  vm('router01', 'openwrt', 'router', 'root', '198.51.100.254', 'a network mission (to be written)'),
+  // Corp's mail server (owner approval, December 26, 2026, for Gone phishing, #1046): mail
+  // in, mailboxes and webmail for corp.example. Built from the same image as web01.
+  vm('mail01', 'ubuntuserver', 'mail server', 'admin', '198.51.100.45', 'finish Blue 1 on ubuntu-blue', { dnsSuffix: 'corp.example' }),
+  // The lab's router and DNS (dnsmasq); Gone phishing reads its query log and blocks a
+  // domain on it, so Blue 1 earns its key too.
+  vm('router01', 'openwrt', 'router', 'root', '198.51.100.254', 'finish Blue 1 on ubuntu-blue'),
   vm('cam01', 'ipcam', 'IP camera', 'root', '198.51.100.60', 'a device mission (to be written)'),
 ]);
 export const VM_IDS = Object.freeze(VMS.map((entry) => entry.id));

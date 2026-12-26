@@ -103,7 +103,7 @@ function preserve(world) {
 test('blue-1 is wired: seat, scenario, flags, its expected slots, and fixed-choice questions', () => {
   assert.equal(BLUE.seat, 'ubuntu-blue');
   assert.equal(BLUE.scenario, 'web01');
-  assert.equal(BLUE.reward.unlock, 'ubuntu-red');
+  assert.deepEqual(BLUE.reward.unlock, ['ubuntu-red', 'mail01', 'router01']);
   assert.deepEqual(BLUE.objectives.map((objective) => objective.id), ['surface', 'site-log', 'which-vm', 'auth-log', 'timeline', 'preserve', 'recover', 'verify']);
   for (const objective of BLUE.objectives) {
     assert.equal(objective.hints.length, 3, objective.id);
@@ -129,7 +129,7 @@ test('blue-1 waits for red-2', () => {
   assert.ok(!world.has('m-blue-1-surface'));
 });
 
-test('red-1, red-2, then blue-1 end to end: answers follow the trail, and ubuntu-red unlocks', () => {
+test('red-1, red-2, then blue-1 end to end: answers follow the trail, and ubuntu-red, mail01 and router01 unlock', () => {
   const world = lab();
   world.playRed();
   assert.ok(missionView(world.state.flags, BLUE).open, 'blue-1 open');
@@ -155,7 +155,7 @@ test('red-1, red-2, then blue-1 end to end: answers follow the trail, and ubuntu
   assert.deepEqual(world.view('verify')[3].answer, ['preserved', 'disabled', 'restored', 'verified']);
   world.answer('verify');
   assert.ok(world.has('m-blue-1-done'), 'done');
-  assert.deepEqual(world.state.unlocks, ['ubuntu-blue', 'ubuntu-red']);
+  assert.deepEqual(world.state.unlocks, ['ubuntu-blue', 'ubuntu-red', 'mail01', 'router01']);
 });
 
 test('questions open only after their action, answers count only from ubuntu-blue, and wrong answers are named by id', () => {

@@ -18,7 +18,8 @@ test('missions are well formed: a known VM, objectives with hints, a known rewar
       assert.ok(objective.hints.length >= 2, objective.id);
       assert.match(objective.id, /^[a-z0-9-]+$/);
     }
-    if (entry.reward && entry.reward.unlock) assert.ok(VMS.some((vm) => vm.id === entry.reward.unlock && vm.unlock));
+    const keys = entry.reward && entry.reward.unlock ? [entry.reward.unlock].flat() : [];
+    for (const id of keys) assert.ok(VMS.some((vm) => vm.id === id && vm.unlock), `${entry.id} rewards ${id}`);
   }
   // One flag per objective, plus a -seen flag for each step with questions (Blue 1) and an
   // -early flag for each step a mission remembers (remember: true, live checks excepted).
