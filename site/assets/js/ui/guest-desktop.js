@@ -6,11 +6,13 @@
 // animation, then shows the desktop with app windows that live inside the VM's screen.
 //   - Ubuntu: the Ubuntu splash, the GDM login, then GNOME: the top bar with Activities,
 //     the clock and the system menu, the Ubuntu Dock, the app grid. Apps: Terminal, Files,
-//     Text Editor, Settings (About), Trash, and Tickets where the VM seats a mission.
+//     Text Editor, Settings (About), Trash, Tickets where the VM seats a mission, and Mail
+//     where it has a mailbox (ubuntu-blue; ui/guest-mail.js).
 //   - Winbows: boot logo and spinner, "Welcome" sign-in, desktop icons, a taskbar with a
-//     start menu and a clock. Apps: PowerShell, File Explorer, Notepad, Recycle Bin, and the
-//     browsers from ui/guest-browser.js: Firecat and Exploredge (the server has
-//     Exploredge only, as Winbows Server 2022 does).
+//     start menu and a clock. Apps: PowerShell, File Explorer, Notepad, Recycle Bin, Tickets
+//     and Lookout (mail, ws01 only; ui/guest-mail.js) where they apply, and the browsers
+//     from ui/guest-browser.js: Firecat and Exploredge (the server has Exploredge only, as
+//     Winbows Server 2022 does).
 //   - ParrotOS: a GRUB menu that counts down, the Parrot splash, a login greeter typing
 //     the password, then a MATE-style desktop: a top panel with Applications / Places /
 //     System menus and a clock, a bottom window list, desktop icons. Apps: Terminal,
@@ -33,6 +35,9 @@ import { el } from '../utils/dom.js';
 import { children, nameOf, nodeAt, showPath, makeDir, saveFile, taskList, endTask } from '../features/guest-engine.js';
 import { createBrowser } from './guest-browser.js';
 import { createEditor } from './guest-editor.js';
+// Mail (Gone phishing, #1046, December 26, 2026): Lookout on ws01, Mail on ubuntu-blue.
+import { mailApp } from './guest-mail.js';
+import { hasMailbox } from '../features/mail.js';
 import { missionsFor, missionView, checkReport, askView, checkAsk, waitingOn } from '../features/mission-engine.js';
 import { missionFlags, scenarioFlags, onProgress } from './lab-progress.js';
 
@@ -1338,12 +1343,15 @@ export function mountWinbowsDesktop({ vm, guest, consoleNode, resumed = false, r
     windows.open('servermanager', 'Server Manager', body, box(0.04, 0.03, 0.9, 0.86));
   };
 
+  // Lookout (ui/guest-mail.js): only on a machine with a mailbox (ws01, not the server).
+  const openMail = hasMailbox(vm.id) ? mailApp({ vm, windows, life, onEvent, flavor: 'winbows' }) : null;
   const ICONS = [
     ...(server ? [{ id: 'servermanager', label: 'Server Manager', glyph: 'SM', open: openServerManager }] : []),
     { id: 'powershell', label: 'PowerShell', glyph: '>_', open: openPowerShell },
     { id: 'explorer', label: 'File Explorer', glyph: '[=]', open: () => openExplorer() },
     { id: 'notepad', label: 'Notepad', glyph: '', open: () => openNotepad() },
     ...(missionsFor(vm.id).length ? [{ id: 'tickets', label: 'Tickets', glyph: '#', open: () => openTickets() }] : []),
+    ...(openMail ? [{ id: 'mail', label: 'Lookout', glyph: '', open: openMail }] : []),
     // In the Start menu only, as on Winbows.
     { id: 'snipping', label: 'Snipping Tool', glyph: '', open: () => openSnipping(), startOnly: true },
     ...(server ? [] : [{ id: 'firecat', label: 'Firecat', glyph: '', open: openFirecat }]),
@@ -2090,6 +2098,8 @@ export function mountUbuntuDesktop({ vm, guest, consoleNode, resumed = false, re
   const openEditor = editorApp({ windows, guest, id: 'editor', flavor: 'gnome', placement: box(0.26, 0.08, 0.52, 0.62), changed, opened: (path) => onEvent('opened', path), saved: (path) => onEvent('saved', path) });
   // Tickets (Blue 1 on ubuntu-blue): only on a machine that seats a mission.
   const openTickets = ticketsApp({ vm, guest, windows, life, changed, onEvent });
+  // Mail (ui/guest-mail.js): only on a machine with a mailbox (ubuntu-blue's report inbox).
+  const openMail = hasMailbox(vm.id) ? mailApp({ vm, windows, life, onEvent, flavor: 'ubuntu' }) : null;
   const openTrash = () => windows.open('trash', 'Trash', el('p', { className: 'win-empty', text: 'Trash is Empty' }), box(0.4, 0.28, 0.34, 0.32));
   // Files is Thunar (owner screenshot, October 12, 2026), titled "<folder> - File Manager".
   let filesApp = null;
@@ -2129,6 +2139,7 @@ export function mountUbuntuDesktop({ vm, guest, consoleNode, resumed = false, re
     { id: 'terminal', label: 'Terminal', glyph: '>_', open: openTerminal },
     { id: 'editor', label: 'Text Editor', glyph: '', open: () => openEditor() },
     ...(missionsFor(vm.id).length ? [{ id: 'tickets', label: 'Tickets', glyph: '#', open: openTickets }] : []),
+    ...(openMail ? [{ id: 'mail', label: 'Mail', glyph: '', open: openMail }] : []),
     { id: 'settings', label: 'Settings', glyph: '', open: openSettings },
   ];
 
