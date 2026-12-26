@@ -1,7 +1,8 @@
 // What the circuit board background's boards are made of: the grid they are laid out on, the
-// parts, the copper and the router. ui/circuit-layout.js puts a board together from these and
-// ui/bg-circuit.js draws it. Nothing here touches the page. (Split from circuit-layout.js on
-// December 25, 2026, to keep each file under the publish check's size limit.)
+// parts, the copper, the router, and what is printed on it. ui/circuit-layout.js puts a board
+// together from these and ui/bg-circuit.js draws it. Nothing here touches the page. (Split from
+// circuit-layout.js on December 25, 2026, to keep each file under the publish check's size
+// limit; the print followed on December 26.)
 
 export const CELL = 10; // grid pitch, px: trace spacing and pin pitch
 const ROUTE_STEPS = 6000; // A* expansions per trace
@@ -732,4 +733,296 @@ export function outline(part) {
   }
   const grow = hasBody(part) && part.x1 > part.x0 && part.y1 > part.y0 ? 0 : CELL * 0.6;
   return [part.x0 * CELL - grow, part.y0 * CELL - grow, (part.x1 - part.x0) * CELL + grow * 2, (part.y1 - part.y0) * CELL + grow * 2];
+}
+
+// ---------- The print ----------
+
+// The print (printBoard), px. Real lettering is about 1 mm tall, which would be 5 here.
+const PRINT_SIZE = 7;
+const PRINT_GAP = 4.5; // kept clear between it and any grid point in use
+// What is printed beside a pin header, by how many pins it has.
+const HEADER_NAMES = Object.freeze([
+  [5, ['UART', 'I2C', 'SMBUS']],
+  [8, ['SPI', 'SWD', 'COM1', 'AUDIO']],
+  [Infinity, ['JTAG', 'GPIO', 'FPANEL', 'DEBUG', 'LPT']],
+]);
+const DOUBLE_NAMES = Object.freeze([ // the same for two rows of them, by how many in each
+  [5, ['USB2', 'COM2', 'F_AUDIO', 'ISP']],
+  [Infinity, ['GPIO', 'FPANEL', 'USB3', 'LPT', 'DEBUG']],
+]);
+const PROBE_NAMES = ['CLK', 'SDA', 'SCL', 'TX', 'RX', 'IRQ', 'CS', 'MISO', 'MOSI', 'EN']; // test points: signals, as they end live lines
+
+// Part numbers, as every real board has them: a letter for what the part is, and a number
+// counted left to right in bands down the board, so neighbours have close numbers. Chips
+// named by number (U12) take theirs from here too.
+const LETTERS = Object.freeze({
+  res: 'R', series: 'R', shunt: 'R', cap: 'C', coupling: 'C', round: 'C', can: 'C', bulk: 'C', coil: 'L', bead: 'FB', fuse: 'F', led: 'D', diode: 'D', guard: 'D',
+  match: 'L', antenna: 'ANT', coax: 'J', digits: 'DS', crystal: 'Y', button: 'SW', plug: 'J', atx: 'J', fan: 'J', fet: 'Q', reg: 'U', cell: 'BT', magnetics: 'T',
+});
+const BAND = 12; // cells
+export function numberParts(parts) {
+  const letterOf = (part) => (part.pack ? 'RN' : LETTERS[part.type]) || (['header', 'port', 'slot', 'ribbon'].includes(part.kind) ? 'J' : part.numbered && part.label[0] === 'Q' ? 'Q' : 'U');
+  const band = (part) => Math.floor(centre(part)[1] / BAND);
+  const byPlace = (a, b) => band(a) - band(b) || centre(a)[0] - centre(b)[0] || centre(a)[1] - centre(b)[1];
+  const counts = {};
+  const done = new Set();
+  for (const first of [...parts].sort(byPlace)) {
+    if (done.has(first)) continue;
+    // A row takes its numbers together, so one label can stand for all of it.
+    for (const part of first.row ? [...first.row].sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0) : [first]) {
+      done.add(part);
+      const letter = letterOf(part);
+      const from = (counts[letter] || 0) + 1;
+      counts[letter] = from + (part.count && !part.pack ? part.count - 1 : 0);
+      part.ref = `${letter}${from}`;
+      if (counts[letter] > from) part.lastRef = `${letter}${counts[letter]}`;
+      if (part.numbered) part.label = part.ref;
+    }
+  }
+}
+
+// Everything printed on the board, in pixels (owner request, December 24, 2026: real
+// boards label nearly everything, ours only named its chips):
+//   texts   { text, x, y, size, turned }: its middle, and whether it reads upward
+//   lines   chips' corners and sides, each a run of points
+//   arrows  the mark by a chip's first pin, three corners each
+//   plate   the board's name plate: its box, serial number and bar code
+// A text goes in the first of its places that is clear of every wire, pad, part, via and
+// other text, or it is left out, as on a crowded real board. Places right on the copper or
+// right off it come before those across its edge. MKb<3 has no print: its look
+// is settled. tests/bg-circuit.test.mjs checks all of it.
+export function printBoard(grid, { chips, traces, holes, vias, reserved, plate, voltages, cards, suits, seen }) {
+  const texts = [];
+  const lines = [];
+  const arrows = [];
+  const taken = new Set([...vias, ...holes.flatMap(([hx, hy]) => Array.from({ length: 25 }, (_, i) => [hx - 2 + (i % 5), hy - 2 + Math.floor(i / 5)]))].map((point) => `${point}`));
+  for (const box of reserved) for (let x = box.x0; x <= box.x1; x += 1) for (let y = box.y0; y <= box.y1; y += 1) taken.add(`${[x, y]}`);
+  const used = (x, y) => !grid.onBoard(x, y) || grid.get(x, y) === PART || grid.get(x, y) === WIRE || taken.has(`${[x, y]}`);
+  const boxes = [];
+
+  // Is a box round (x, y), `w` by `h`, clear? Every grid point near it has to be unused, and
+  // no diagonal may cut through it between two points further off.
+  function clear(x, y, w, h) {
+    for (let gx = Math.ceil((x - w / 2 - PRINT_GAP) / CELL); gx * CELL <= x + w / 2 + PRINT_GAP; gx += 1) {
+      for (let gy = Math.ceil((y - h / 2 - PRINT_GAP) / CELL); gy * CELL <= y + h / 2 + PRINT_GAP; gy += 1) if (used(gx, gy)) return false;
+    }
+    for (let gx = Math.floor((x - w / 2 - 1) / CELL); gx * CELL < x + w / 2 + 1; gx += 1) {
+      for (let gy = Math.floor((y - h / 2 - 1) / CELL); gy * CELL < y + h / 2 + 1; gy += 1) if (grid.crossed(gx, gy, gx + 1, gy + 1)) return false;
+    }
+    return boxes.every((box) => Math.abs(box.x - x) * 2 >= box.w + w + 3 || Math.abs(box.y - y) * 2 >= box.h + h + 3);
+  }
+  const widthOfText = (text, size = PRINT_SIZE) => text.length * size * 0.62;
+  // Is a box all on the copper pour, or all off it? (Each pour point fills its cell.)
+  function onOneSide(x, y, w, h) {
+    const cell = (v) => Math.round(v / CELL);
+    let poured = 0;
+    let all = 0;
+    for (let gx = cell(x - w / 2); gx <= cell(x + w / 2); gx += 1) {
+      for (let gy = cell(y - h / 2); gy <= cell(y + h / 2); gy += 1) {
+        all += 1;
+        if (grid.get(gx, gy) === POUR) poured += 1;
+      }
+    }
+    return !poured || poured === all;
+  }
+  // Does the window's edge cut through this box? The top and left are the board's own edges.
+  // It runs on past the right and bottom, where text may stand (a bigger window shows it), but
+  // not across the line. (`seen` is in whole cells: the last may only be half in view.)
+  const cutOff = (x, y, w, h) => [[x, w], [y, h]].some(([at, size], i) => at - size / 2 < 2 || (at + size / 2 > (seen[i] - 1) * CELL && at - size / 2 < seen[i] * CELL));
+  // Prints `text` at the first clear one of `places`, each [x, y, turned].
+  function write(text, places, size = PRINT_SIZE) {
+    const long = widthOfText(text, size);
+    const spots = places
+      .map(([x, y, turned = false]) => ({ x, y, turned, w: turned ? size : long, h: turned ? long : size }))
+      .filter(({ x, y, w, h }) => !cutOff(x, y, w, h) && clear(x, y, w, h));
+    const spot = spots.find(({ x, y, w, h }) => onOneSide(x, y, w, h)) || spots[0];
+    if (!spot) return false;
+    const { x, y, w, h, turned } = spot;
+    boxes.push({ x, y, w, h });
+    texts.push({ text, x, y, size, turned });
+    return true;
+  }
+
+  // What is drawn round the parts first, so that no text lands on it: chips' and coils'
+  // corners, the mark by the first pin, and the pin headers' outlines (drawPart).
+  const wire = (x, y) => grid.get(x, y) === WIRE;
+  const mark = (list, points) => {
+    list.push(points);
+    const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
+    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    boxes.push({ x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top });
+  };
+  const edges = (part) => [part.x0, part.y0, part.x1, part.y1].map((v) => v * CELL);
+  const isLevel = (part) => part.kind === 'soic' && part.sides[0].out[1] !== 0; // pins above and below
+  // (Not a GPU's memory: its body reaches out over where they would go.)
+  const drawn = chips.filter((part) => part.kind === 'qfp' || (part.kind === 'soic' && part.type !== 'vram') || part.type === 'coil' || part.type === 'reg');
+  for (const part of chips.filter((other) => other.kind === 'header')) {
+    const [x, y, w, h] = outline(part);
+    boxes.push({ x: x + w / 2, y: y + h / 2, w: w + 4, h: h + 4 });
+  }
+  for (const part of drawn) {
+    const [x0, y0, x1, y1] = edges(part);
+    const off = 4; // from the body
+    const arm = 4; // of a corner, along the body; the first pin's pad starts at 8
+    [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([right, bottom]) => {
+      const [cx, cy] = [right ? part.x1 : part.x0, bottom ? part.y1 : part.y0];
+      const [sx, sy] = [right ? 1 : -1, bottom ? 1 : -1];
+      if (wire(cx + sx, cy) && wire(cx, cy + sy)) return; // a line may cut across the corner
+      const [px, py] = [cx * CELL + sx * off, cy * CELL + sy * off];
+      if (!right && !bottom && part.type !== 'coil') mark(arrows, [[px - 3, py - 3], [px + 3, py - 3], [px - 3, py + 3]]);
+      else if (part.kind !== 'soic') mark(lines, [[px, py - sy * (off + arm)], [px, py], [px - sx * (off + arm), py]]);
+    });
+    // The small outline ones have a line along each end instead.
+    if (part.kind !== 'soic') continue;
+    if (isLevel(part)) for (const x of [x0 - off, x1 + off]) mark(lines, [[x, y0 + 2], [x, y1 - 2]]);
+    else for (const y of [y0 - off, y1 + off]) mark(lines, [[x0 + 2, y], [x1 - 2, y]]);
+  }
+
+  // A can capacitor's polarity: the half of its outline on the minus side is filled in.
+  for (const part of chips.filter((other) => other.type === 'can')) {
+    const [x0, y0, x1, y1] = edges(part);
+    const way = Math.atan2(part.sides[1].out[1], part.sides[1].out[0]);
+    for (const out of [2.5, 3.5]) {
+      const radius = Math.min(x1 - x0, y1 - y0) / 2 + out;
+      mark(lines, Array.from({ length: 13 }, (_, i) => way + ((i - 6) / 6) * 1.35).map((a) => [(x0 + x1) / 2 + Math.cos(a) * radius, (y0 + y1) / 2 + Math.sin(a) * radius]));
+    }
+  }
+
+  // Where an M.2 card lies: its outline, and past each post the size of card it is for. The
+  // drive's own name is on the drive, along the side its chips leave free.
+  for (const { x0, y0, x1, y1, out, posts, name } of cards) {
+    const [a, b, c, d] = [x0, y0, x1, y1].map((v) => v * CELL);
+    const ends = out[0] ? [out[0] > 0 ? a : c, out[0] > 0 ? c : a] : [out[1] > 0 ? b : d, out[1] > 0 ? d : b];
+    lines.push(out[0] ? [[ends[0], b], [ends[1], b], [ends[1], d], [ends[0], d]] : [[a, ends[0]], [a, ends[1]], [c, ends[1]], [c, ends[0]]]);
+    for (const { text, at: [x, y], side } of posts) {
+      const [px, py] = add(scale([x, y], CELL), add(scale(side, 26), scale(out, 14)));
+      texts.push({ text, x: px, y: py, size: PRINT_SIZE, turned: !side[0] });
+      boxes.push({ x: px, y: py, w: 20, h: 20 });
+    }
+    const [nx, ny] = scale(name.at, CELL);
+    texts.push({ text: name.text, x: nx, y: ny, size: PRINT_SIZE, turned: name.turned });
+  }
+
+  // The voltage each regulator makes, by its output, and each supply from the main plug.
+  for (const { text, places } of voltages) write(text, places);
+
+  // The number beside each chip that goes by a name, and each coil (its value is on it).
+  for (const part of drawn) {
+    const coil = part.type === 'coil';
+    if (part.numbered && !coil) continue; // its number is on it already
+    const [x0, y0, x1, y1] = edges(part);
+    const long = widthOfText(part.ref);
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const beside = [];
+    if (part.kind !== 'qfp') {
+      if (isLevel(part)) beside.push([x1 + CELL, my, true], [x0 - CELL, my, true]);
+      else beside.push([mx, y0 - CELL], [mx, y1 + CELL]);
+    }
+    if (coil) beside.push([x1 + CELL, my, true], [x0 - CELL, my, true]);
+    for (const y of [y0 - 1, y1 + 1]) beside.push([x0 - 10 - long / 2, y], [x1 + 10 + long / 2, y]);
+    for (const x of [x0 - 1, x1 + 1]) beside.push([x, y0 - 10 - long / 2, true], [x, y1 + 10 + long / 2, true]);
+    write(part.ref, beside);
+  }
+
+  // Pin headers: a number by the pin at each end, then the part number and what it is for.
+  // Two rows of pins are counted across, odd numbers down one and even down the other.
+  const [names, doubleNames] = [HEADER_NAMES, DOUBLE_NAMES].map((all) => all.map(([most, list]) => [most, shuffle(list.filter(suits))]));
+  const given = new Set(); // no name twice, though a few are in both lists
+  for (const part of chips.filter((other) => other.kind === 'header')) {
+    const { columns: count, rows } = part;
+    const upright = part.sides[0].out[0] !== 0;
+    const [x0, y0, x1, y1] = edges(part);
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const pins = new Set(allPins(part).map(String));
+    // Its corners: the first and last pin of each row, and what they are numbered.
+    for (const row of rows === 2 ? [0, 1] : [0]) {
+      for (const last of [false, true]) {
+        const [x, y] = upright ? [part.x0 + row * 2, last ? part.y1 : part.y0] : [last ? part.x1 : part.x0, part.y0 + row * 2];
+        if (!pins.has(`${[x, y]}`)) continue;
+        const number = `${last ? (count - 1) * rows + row + 1 : row + 1}`;
+        const away = (upright ? 14 : 13 + (number.length > 1 ? 2 : 0)) * (last ? 1 : -1);
+        write(number, [upright ? [x * CELL, y * CELL + away] : [x * CELL + away, y * CELL]]);
+      }
+    }
+    const list = (rows === 2 ? doubleNames : names).find(([most]) => count <= most)[1];
+    while (list.length && given.has(list[list.length - 1])) list.pop();
+    const name = list.pop();
+    given.add(name);
+    for (const text of name ? [`${part.ref} ${name}`, part.ref] : [part.ref]) {
+      const half = widthOfText(text) / 2;
+      const places = upright
+        ? [[mx, y0 - 25], [mx, y1 + 25], [mx, y0 - 21 - half, true], [mx, y1 + 21 + half, true], ...[2, 3].flatMap((k) => [[x1 + k * CELL, my, true], [x0 - k * CELL, my, true]])]
+        : [[x0 - 21 - half, my], [x1 + 23 + half, my], ...[2, 3].flatMap((k) => [[mx, y0 - k * CELL], [mx, y1 + k * CELL]])];
+      if (write(text, places)) break;
+    }
+  }
+
+  // The rest, number and all, beside the part: along it, on whichever side is clear.
+  // Parts in a tight row have one label for all of them, the first number and the last, at
+  // either end of the row or beyond its vias.
+  for (const part of chips) {
+    const row = part.kind === 'row' ? [part] : part.row;
+    if (!row || row[0] !== part) continue;
+    const refs = [...row].sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0);
+    const [from, to] = [refs[0].ref, refs[refs.length - 1].lastRef || refs[refs.length - 1].ref];
+    const [xs, ys] = [0, 1].map((axis) => row.flatMap((one) => [...allPins(one).map((pin) => pin[axis]), axis ? one.y0 : one.x0, axis ? one.y1 : one.x1]).map((v) => v * CELL));
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const upright = part.sides[0].out[1] !== 0; // its parts stand up and down, side by side
+    for (const text of from === to ? [from] : [`${from}-${to}`, from]) {
+      const half = widthOfText(text) / 2;
+      const places = [];
+      for (const k of [1, 2]) {
+        for (const shift of [0, 8, -8, 16, -16]) {
+          if (upright) places.push([x1 + k * CELL, my + shift, true], [x0 - k * CELL, my + shift, true]);
+          else places.push([mx + shift, y1 + k * CELL], [mx + shift, y0 - k * CELL]);
+        }
+      }
+      for (const k of [2, 3]) {
+        if (upright) places.push([mx, y0 - k * CELL - 3], [mx, y1 + k * CELL + 3]);
+        else places.push([x0 - k * CELL - 3, my, true], [x1 + k * CELL + 3, my, true]);
+      }
+      for (const shift of [0, 10, -10]) places.push([x1 + 8 + half, my + shift], [x0 - 8 - half, my + shift]);
+      if (write(text, places)) break;
+    }
+  }
+  for (const part of chips) {
+    if (!['passive', 'power', 'port', 'slot', 'ribbon', 'antenna', 'coax'].includes(part.kind) || part.row) continue;
+    if (part.type === 'coil' || (part.numbered && part.type !== 'can')) continue; // done above, or on the part
+    const [x0, y0, x1, y1] = edges(part);
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const half = widthOfText(part.ref) / 2;
+    if (hasBody(part) || HOUSED.has(part.type)) {
+      // Clear of what stands out from its body: a port's tabs, a plug's housing, a slot's latch.
+      const past = part.kind === 'port' || HOUSED.has(part.type) ? 9 : part.kind === 'slot' ? 5 : 0;
+      const named = HOUSED.has(part.type) || ['slot', 'ribbon', 'coax'].includes(part.kind) || part.type === 'digits'; // the name goes with the number
+      const around = (long, out = past) => [[mx, y0 - CELL - out], [mx, y1 + CELL + out], [x1 + 8 + out + long, my], [x0 - 8 - out - long, my], [x1 + CELL + out, y0 + long, true], [x0 - CELL - out, y0 + long, true], [x1 + 8 + out + long, y0 + 4], [x1 + 8 + out + long, y1 - 4]];
+      // (Its name may be a little further off, where a line runs close round it.)
+      const full = widthOfText(`${part.ref} ${part.label}`) / 2;
+      if (!named || !write(`${part.ref} ${part.label}`, [0, 1, 2].flatMap((k) => around(full, past + k * CELL)))) write(part.ref, around(half));
+      continue;
+    }
+    const upright = part.x0 === part.x1;
+    const places = [];
+    for (const shift of [0, 6, -6]) for (const k of [1, -1]) places.push(upright ? [mx + k * CELL, my + shift, true] : [mx + shift, my + k * CELL]);
+    if (upright) for (const k of [1, -1]) places.push([mx + k * (7 + half), my]);
+    write(part.ref, places);
+  }
+
+  // Test points say which signal they are for.
+  const probes = shuffle([...PROBE_NAMES]);
+  for (const trace of traces.filter((other) => other.test)) {
+    const [x, y] = trace.points[trace.points.length - 1].map((v) => v * CELL);
+    const text = probes[0];
+    if (!text) break;
+    const half = widthOfText(text) / 2;
+    if (write(text, [[x + 7 + half, y], [x - 7 - half, y], [x, y - CELL], [x, y + CELL]])) probes.shift();
+  }
+
+  // Its serial number and the bars of its sticker, new on every board.
+  const digits = (n) => Array.from({ length: n }, () => '0123456789ABCDEF'[randInt(0, 15)]).join('');
+  return {
+    texts, lines, arrows,
+    plate: plate && { ...plate, serial: `S/N ${digits(4)}-${digits(4)}`, bars: Array.from({ length: 40 }, () => randInt(1, 3)) },
+  };
 }
