@@ -6,7 +6,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planBoard } from '../site/assets/js/ui/circuit-layout.js';
 import { isNet, heartIsOpen, kindOf, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
-import { makeTraffic, makeAmbient, makeLights, makeLeds, makeCodes, makeBeeper, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
+import { startCircuit, makeTraffic, makeReactions, makeAmbient, makeLights, makeLeds, makeCodes, makeBeeper, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set
 // again before each test, so a run gives the same result every time and a test that fails
@@ -2596,6 +2596,144 @@ test('MKb<3 has 42% of its dots lit on average, and never more than 48%', () => 
   }
   const average = total / seeds.length;
   assert.ok(average > 0.405 && average < 0.435, `about 42% on average (${(average * 100).toFixed(1)}%)`);
+});
+
+// The board notices its visitor (owner request, December 26, 2026): what they do adds a
+// little data on top of an idle flow that stays as it is.
+const steps = (traffic, reactions, seconds, each = () => {}) => {
+  for (let t = 0; t < seconds; t += 1 / 30) {
+    each(t);
+    const reached = traffic.tick(1 / 30);
+    reactions.tick(1 / 30, reached.map(({ guest }) => guest).filter(Boolean));
+  }
+};
+const guestsOf = (traffic) => traffic.pulses.filter(({ transfer }) => transfer.guest);
+
+test('what a visitor does comes in at the right port and goes on over real nets', () => {
+  let answered = 0;
+  for (const board of controls.slice(0, 10)) {
+    const links = linksOf(board);
+    const where = `${board.cols}x${board.rows}`;
+    for (const visit of ['key', 'command', 'page']) {
+      const traffic = makeTraffic(links, { target: 0 });
+      const reactions = makeReactions(links, traffic);
+      const has = (type) => board.chips.some((part) => part.kind === 'port' && part.type === type); // (a small board leaves some ports out)
+      const sent = new Map(); // each kind of word -> its transfers, in order
+      reactions.visit(visit);
+      steps(traffic, reactions, 90, () => {
+        for (const { kind, sent: transfer } of reactions.words) {
+          if (!sent.has(kind)) sent.set(kind, []);
+          if (transfer && !sent.get(kind).includes(transfer)) sent.get(kind).push(transfer);
+        }
+      });
+      assert.equal(reactions.words.length + guestsOf(traffic).length, 0, 'it all gets there, or is let go');
+      const due = { key: [['key', 'usb']], command: [['command', 'usb'], ['picture', 'hdmi']], page: [['answer', 'lan'], ['page', 'lan'], ['picture', 'hdmi']] }[visit];
+      assert.deepEqual([...sent.keys()].sort(), due.filter(([, port]) => has(port)).map(([kind]) => kind), `${visit}, ${where}`);
+      for (const [kind, way] of sent) {
+        const [first, last] = [way[0].from, way[way.length - 1].to];
+        way.forEach(({ link, from, to, packets }, i) => {
+          assert.ok(links.includes(link) && [link.a, link.b].includes(from) && [link.a, link.b].includes(to) && from !== to, 'from one end of a net to the other');
+          assert.ok(!i || from === way[i - 1].to, 'on from where it got to');
+          assert.equal(packets, way[0].packets, 'as long as it set out');
+          assert.ok(link.lines[0].heroSide !== 'bottom', 'never over the power lines of MKb<3');
+        });
+        assert.ok(!last.through, `to a chip or a port, ${kind}, ${where}`);
+        if (kind === 'key' || kind === 'command') assert.equal(first.type, 'usb', where);
+        if (kind === 'key') assert.ok(way.slice(0, -1).every(({ to }) => to.through), `only as far as the chip behind the port, ${where}`);
+        if (kind === 'picture') assert.equal(last.type, 'hdmi', where);
+        if (kind === 'page') assert.equal(last.type, 'lan', `the request goes out, ${where}`);
+        if (kind === 'answer') assert.ok(first.type === 'lan' && way[0].packets > sent.get('page')[0].packets, `and the longer answer comes in, ${where}`);
+        if (['command', 'answer'].includes(kind) && last.hero) answered += 1;
+      }
+    }
+  }
+  assert.ok(answered >= 12, `most words reach MKb<3 (${answered} of 20)`);
+});
+
+test('a board with nobody there is not changed at all, and a busy visitor never floods it', () => {
+  const board = fullControls[0];
+  const links = linksOf(board);
+  const told = ({ log }) => log.map(({ link, from, packets }) => `${links.indexOf(link)}:${from === link.a}:${packets}`).join();
+  const start = rolls;
+  const alone = makeTraffic(links, { target: 30 });
+  for (let t = 0; t < 20; t += 1 / 30) alone.tick(1 / 30);
+  rolls = start;
+  const watched = makeTraffic(links, { target: 30 });
+  steps(watched, makeReactions(links, watched), 20);
+  assert.equal(told(watched), told(alone), 'the same to the last beat');
+  // Hammering on the keys, Enter and links all at once.
+  const run = (busy) => {
+    const traffic = makeTraffic(links, { target: 30 });
+    const reactions = makeReactions(links, traffic);
+    let [own, count, peak] = [0, 0, 0];
+    const used = new Set();
+    steps(traffic, reactions, 60, () => {
+      if (busy) for (const kind of ['key', 'key', 'command', 'page']) reactions.visit(kind);
+      const guests = guestsOf(traffic).length;
+      own += traffic.pulses.length - guests;
+      count += 1;
+      peak = Math.max(peak, guests);
+      for (const { transfer } of traffic.pulses) if (!transfer.guest) used.add(transfer.link);
+      const going = (kind) => reactions.words.filter((word) => word.kind === kind).length;
+      assert.ok(going('command') <= 2 && going('page') + going('answer') <= 1 && going('picture') <= 2 && going('key') <= 20, `few words at once (${going('key')} keys)`);
+      const ways = new Map();
+      for (const { trace, inward } of traffic.pulses) {
+        assert.ok(!ways.has(trace) || ways.get(trace) === inward, 'one direction per wire');
+        ways.set(trace, inward);
+      }
+    });
+    return { own: own / count, peak, used: used.size, traffic };
+  };
+  const [quiet, busy] = [run(false), run(true)];
+  assert.equal(quiet.peak, 0);
+  assert.ok(busy.peak > 0 && busy.peak <= 40, `at most 40 pulses of it (${busy.peak})`);
+  assert.ok(Math.abs(busy.own / quiet.own - 1) < 0.12, `the idle flow stays level (${quiet.own.toFixed(0)} and ${busy.own.toFixed(0)} pulses)`);
+  assert.equal(busy.used, quiet.used, 'on all the same buses');
+  // What is kept from page to page is the idle flow alone.
+  assert.equal(busy.traffic.snapshot().t.flatMap((entry) => entry[5]).length, busy.traffic.pulses.length - guestsOf(busy.traffic).length);
+});
+
+test('no port in view, no reaction', () => {
+  const links = linksOf(fullControls[0]);
+  const hidden = makeTraffic(links, { target: 0 });
+  const phone = linksOf(boards.find(({ cols }) => cols === 38));
+  const small = makeTraffic(phone, { target: 0 });
+  for (const [traffic, reactions] of [[hidden, makeReactions(links, hidden, { visible: () => false })], [small, makeReactions(phone, small)]]) {
+    for (const kind of ['key', 'command', 'page']) reactions.visit(kind);
+    steps(traffic, reactions, 2);
+    assert.equal(traffic.pulses.length, 0);
+    assert.equal(reactions.words.length, 0);
+  }
+});
+
+test('the board stops listening to the visitor when it stops, and never listens when it must keep still', () => {
+  const live = [];
+  const target = (name) => ({
+    addEventListener(type, handler, options) {
+      const entry = `${name} ${type}`;
+      live.push(entry);
+      const signal = options && options.signal;
+      if (signal) signal.addEventListener('abort', () => live.splice(live.indexOf(entry), 1));
+    },
+    removeEventListener(type) { live.splice(live.indexOf(`${name} ${type}`), 1); },
+  });
+  const element = () => ({ setAttribute() {}, append() {}, prepend() {}, remove() {}, getContext: () => new Proxy({}, { get: () => () => {} }) });
+  const kept = [globalThis.window, globalThis.document];
+  globalThis.window = { ...target('window'), innerWidth: 1920, innerHeight: 950, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, clearTimeout() {}, setTimeout() {} };
+  globalThis.document = { ...target('document'), createElement: element, body: element() };
+  try {
+    for (let i = 0; i < 3; i += 1) {
+      const background = startCircuit();
+      for (const type of ['keydown', 'pointerdown', 'rwa:page']) assert.equal(live.filter((entry) => entry === `document ${type}`).length, 1, `listens for ${type} once`);
+      background.stop();
+      assert.deepEqual(live, [], 'and leaves nothing behind');
+    }
+    const still = startCircuit({ still: true });
+    assert.ok(!live.some((entry) => /keydown|pointerdown|rwa:page/.test(entry)), 'not under reduced motion');
+    still.stop();
+  } finally {
+    [globalThis.window, globalThis.document] = kept;
+  }
 });
 
 test('chip dots light up and go out at random, and data arriving sets a burst going', () => {
