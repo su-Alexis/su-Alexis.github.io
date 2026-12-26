@@ -98,7 +98,8 @@ const KINDS = Object.freeze({
   // (Owner go for the next stage, December 25, 2026.)
   graphics: { ports: ['HDMI'], card: true, without: ['BMC', 'SIO', 'NIC', 'FPGA', 'SoC', 'DSP', 'TPM', 'HSM', 'CODEC', 'RTC', 'EMMC', 'PHY', 'HUB', 'LPT', 'AUDIO', 'F_AUDIO', 'FPANEL', 'USB2', 'USB3', 'COM1', 'COM2'], headers: [0, 1], pinned: 0.06, fans: 2 },
   // The computer in a machine's control cabinet, which switches motors and lamps (relayBank).
-  // (Owner go for the next stage, December 26, 2026.) It has no fan: dust would kill it.
+  // (Owner go for the next stage, December 26, 2026.) It has no fan: dust would kill it. Its GPU
+  // is always the one graphicsUnit lays, so no other chip may take the name.
   control: { ports: ['LAN', 'USB'], mixed: true, without: ['BMC', 'GPU', 'DSP', 'CODEC', 'LPT', 'AUDIO', 'F_AUDIO', 'USB3'], headers: [1, 2], pinned: 0.18, fans: 0 },
 });
 export const BOARD_KINDS = Object.freeze(Object.keys(KINDS));
@@ -187,6 +188,7 @@ const PORTS = Object.freeze({
   DP: { pairs: 2, wide: 2, deep: 6, behind: 'D', thick: 2, chip: 'GPU' }, // DisplayPort, on a graphics card only
 });
 const PORT_WIDTH = 8; // cells along the edge, enough for four pairs
+const PORTS_REST = Object.freeze([30, 34]); // what a network and a USB port take up with their chips: along the edge, and in from it
 const PAIR_PITCH = 2; // cells from one pair to the next: well over three times the gap inside one
 
 // The slots cards plug into (expansion; owner request, December 25, 2026): how long each one
@@ -295,8 +297,9 @@ function shutIn({ chips, traces }) {
   return cutOff({ chips, traces }, hero.companions, new Set([hero, ...hero.companions]));
 }
 
-// The same for the chips that run the ports: what comes in by a port gets somewhere.
-const portsCutOff = ({ chips, traces }) => cutOff({ chips, traces }, chips.filter((part) => part.port), new Set());
+// The same for the chips that run the ports: what comes in by a port gets somewhere. (And for a
+// control board's GPU, which may have no port, only memory of its own: `linked`, graphicsUnit.)
+const portsCutOff = ({ chips, traces }) => cutOff({ chips, traces }, chips.filter((part) => part.port || part.linked), new Set());
 
 // The ones of `group` that reach fewer than OPEN_REACH chips outside `ring` without going
 // through MKb<3.
@@ -1169,11 +1172,12 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   // Several network ports have identical parts behind them, each with a PHY to turn what is on
   // the cable into data, and one chip that all of those share (portHub).
   // Worked out along u (in from the edge) and v (along it). Returns the edge: true for the
-  // top, false for the left, null if none fit.
-  function portRow(names) {
+  // top, false for the left, null if none fit. `beside`: the edge a GPU's own port is on
+  // already (graphicsUnit), in the same form: all of them go on one, as a real panel has them.
+  function portRow(names, beside = null) {
     const roomy = Math.min(seenCols, seenRows) >= 80;
     for (let tries = 0; tries < 60 * PORT_LOOKS; tries += 1) {
-      const top = random() < 0.5;
+      const top = beside === null ? random() < 0.5 : beside;
       const into = top ? [0, 1] : [1, 0];
       const back = scale(into, -1);
       const at = (u, v) => (top ? [v, u] : [u, v]);
@@ -1858,6 +1862,136 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     return { sent, got, net: buses[0] };
   }
 
+  // A GPU's memory (cardEdge, graphicsUnit): identical chips on the given sides of it, two to a
+  // side if it is `full`, else one, all `gap` from its pins so that every line is as long as the
+  // next. Each side: the way it faces, the way along it, and the corner it starts from.
+  function memoryRound(gpu, sides, gap, full) {
+    const size = gpu.x1 - gpu.x0;
+    gpu.vram = [];
+    let ring = null; // the first of its bundles: one colour for all of it
+    for (const [out, across, corner] of sides) {
+      const spot = (k, w) => add(corner, add(scale(out, k), scale(across, w)));
+      for (const w of full ? [0, size - VRAM.size] : [randInt(0, size - VRAM.size)]) {
+        const pins = (k) => Array.from({ length: VRAM.lines }, (_, i) => spot(k, w + 1 + i));
+        const chip = {
+          kind: 'soic', type: 'vram', fixed: true, ...boxOf([spot(gap + 2, w), spot(gap + 2 + VRAM.size, w + VRAM.size)]),
+          sides: [{ out: scale(out, -1), pins: pins(gap + 1) }], label: '',
+        };
+        addPart(chip);
+        // It is drawn right out over its pins (drawPart), so nothing may end by them either.
+        for (const end of [w, w + VRAM.size]) grid.set(...spot(gap + 1, end), PART);
+        gpu.vram.push(chip);
+        const bus = wireAcross(gpu, pins(1), chip, pins(gap + 1), out);
+        ring = ring || bus;
+        for (const trace of bus) trace.net = ring;
+      }
+      if (full) smallRow(gpu, gpu.sides.find((side) => same(side.out, out)), 'cap', { most: 3, least: 2 });
+    }
+  }
+
+  // The GPU of a control board (owner request, December 26, 2026: one on every board). A
+  // machine's computer has one to see with its cameras or to draw the operator's screen. On two
+  // sides it has memory of its own, as on a graphics card, and where an edge has room for it an
+  // HDMI port, through the same parts as a card's. The rest of its pins are for the board. The
+  // less room there is, the less of all that it gets, down to the bare chip. Returns the edge
+  // its port is on, as portRow does, or null if it has none.
+  function graphicsUnit() {
+    const area = seenCols * seenRows;
+    const plans = [
+      ...(area >= TWO_COLUMNS ? [{ size: 14, full: true, screen: true }] : []),
+      ...(area >= 15000 ? [{ size: 11, screen: true }] : []),
+      { size: 11 },
+    ];
+    const spec = PORTS.HDMI;
+    for (const { size, full = false, screen = false } of plans) {
+      for (let tries = 0; tries < 400; tries += 1) {
+        const top = random() < 0.5;
+        const [into, along] = top ? [[0, 1], [1, 0]] : [[1, 0], [0, 1]];
+        const at = (u, v) => add(scale(into, u), scale(along, v));
+        const [deep, wide] = top ? [seenRows, seenCols] : [seenCols, seenRows];
+        const gap = randInt(6, 7); // from its pins to its memory's
+        const far = size + gap + 2 + VRAM.size; // the memory's far side, from its own near one
+        const up = random() < 0.5; // which side of it the second lot of memory is on
+        const [low, high] = up ? [-1, far] : [size - far, size + 1]; // of all of it, along the edge
+        // How far its port's lines step sideways, and where everything on their way stands.
+        const step = screen ? randInt(-2, 2) : 0;
+        const u1 = spec.deep + 5;
+        const caps = u1 + 3 + Math.abs(step) + randInt(2, 3);
+        const gu = screen ? caps + 6 : randInt(4, Math.max(4, deep - far - 5));
+        const gv = randInt(4 - low, Math.max(4 - low, wide - high - 5));
+        if (gu + far > deep - 4 || gv + high > wide - 4) continue;
+        const to = gv + randInt(3, size - 5); // the first of its pins for the port
+        const from = to - step; // and where that line starts
+        const v0 = from - (PORT_WIDTH - PAIR_PITCH) / 2; // the port
+        const boxes = [boxOf([at(gu - 1, gv + low), at(gu + far, gv + high)]), ...(screen ? [boxOf([at(1, v0 - 1), at(gu, v0 + PORT_WIDTH + 1)])] : [])];
+        if ((screen && (v0 < 3 || v0 + PORT_WIDTH > wide - 4)) || !boxes.every(({ x0, y0, x1, y1 }) => spotIsFree(grid, x0, y0, x1, y1, 1))) continue;
+        // Its port shares the edge with the board's others (portRow), so it leaves them a clear
+        // stretch of it, unless there is none to be had.
+        if (screen && tries < 320) {
+          const [from0, to0] = [Math.min(gv + low, v0) - 2, Math.max(gv + high, v0 + PORT_WIDTH) + 2];
+          const clear = (v) => {
+            const box = boxOf([at(1, v), at(PORTS_REST[1], v + PORTS_REST[0])]);
+            return (v + PORTS_REST[0] < from0 || v > to0) && spotIsFree(grid, box.x0, box.y0, box.x1, box.y1, 1);
+          };
+          if (!Array.from({ length: Math.max(0, Math.ceil((wide - PORTS_REST[0] - 6) / 3)) }, (_, i) => 3 + i * 3).some(clear)) continue;
+        }
+
+        const body = boxOf([at(gu, gv), at(gu + size, gv + size)]);
+        const gpu = makeChip(body.x0, body.y0, size, size, true);
+        const pins = (u, near) => [at(u, near), at(u, near + PAIR_PITCH)];
+        if (screen) groundBetween(gpu.sides.find((side) => same(side.out, scale(into, -1))), pins(gu - 1, to));
+        addPart(gpu, 'GPU');
+        if (screen) {
+          const port = {
+            kind: 'port', type: 'hdmi', fixed: true, ...boxOf([at(0, v0), at(spec.deep, v0 + PORT_WIDTH)]),
+            sides: [{ out: into, pins: pins(spec.deep + 1, from) }], label: '',
+          };
+          addPart(port, 'HDMI');
+          gpu.port = port;
+          pictureOut(at, into, port, gpu, { spec, u1, caps, from, to, gu });
+        }
+        memoryRound(gpu, [[into, along, at(gu + size, gv)], up ? [along, into, at(gu, gv + size)] : [scale(along, -1), into, at(gu, gv)]], gap, full);
+        gpu.linked = true; // it has to reach the board (portsCutOff)
+        return screen ? top : null;
+      }
+    }
+    const folded = memoryBus('GPU');
+    if (folded) folded.linked = true;
+    if (folded) return null;
+    const alone = (x0, y0, size, clear) => {
+      if (!spotIsFree(grid, x0, y0, x0 + size, y0 + size, clear)) return false;
+      const gpu = makeChip(x0, y0, size, size, true);
+      gpu.linked = true;
+      addPart(gpu, 'GPU');
+      return true;
+    };
+    for (let tries = 0; tries < 400; tries += 1) {
+      const size = 9 - Math.floor(tries / 100);
+      if (alone(randInt(4, seenCols - size - 5), randInt(4, seenRows - size - 5), size, 3)) return null;
+    }
+    // In a very small window chance may not find the last free spot, so look at every one.
+    for (const size of [7, 6, 5]) {
+      for (let y = 4; y < seenRows - size - 4; y += 1) for (let x = 4; x < seenCols - size - 4; x += 1) if (alone(x, y, size, 2)) return null;
+    }
+    return null;
+  }
+
+  // A picture's way from a GPU to a port on the edge: coupling capacitors, then the part that
+  // takes the static off. `from`: v of the port's first pair, and `to` of the GPU's.
+  function pictureOut(at, into, port, gpu, { spec, u1, caps, from, to, gu }) {
+    const pins = (u, near) => [at(u, near), at(u, near + PAIR_PITCH)];
+    const [near, away] = [pins(u1 - 1, from), pins(u1 + 3, from)];
+    const guard = guardPart(spec, [at(u1, from - 1), at(u1 + 2, from + PAIR_PITCH + 1)], near, away, into);
+    const coupling = couplingRow(at, caps, [to, to + PAIR_PITCH], into);
+    const [before, after] = coupling.sides.map((side) => side.pins);
+    let net = null;
+    for (const [a, pinsA, b, pinsB] of [[port, port.sides[0].pins, guard, near], [guard, away, coupling, before], [coupling, after, gpu, pins(gu - 1, to)]]) {
+      const bus = wirePairs(a, pinsA, b, pinsB, into);
+      net = net || bus;
+      for (const trace of bus) Object.assign(trace, { net, toward: a });
+    }
+  }
+
   // A graphics card's own end of the board (owner go for the next stage, December 25, 2026),
   // laid out as on a real one, all of it round one chip:
   //
@@ -1938,39 +2072,11 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
         };
         addPart(port, name === 'DP' ? `DP${(number += 1)}` : name);
         gpu.port = gpu.port || port;
-        const [near, away] = [pins(u1 - 1, from[i]), pins(u1 + 3, from[i])];
-        const guard = guardPart(spec, [at(u1, from[i] - 1), at(u1 + 2, from[i] + PAIR_PITCH + 1)], near, away, into);
-        const coupling = couplingRow(at, caps, [to[i], to[i] + PAIR_PITCH], into);
-        const [before, after] = coupling.sides.map((side) => side.pins);
-        let net = null;
-        for (const [a, pinsA, b, pinsB] of [[port, port.sides[0].pins, guard, near], [guard, away, coupling, before], [coupling, after, gpu, pins(gu - 1, to[i])]]) {
-          const bus = wirePairs(a, pinsA, b, pinsB, into);
-          net = net || bus;
-          for (const trace of bus) Object.assign(trace, { net, toward: a });
-        }
+        pictureOut(at, into, port, gpu, { spec, u1, caps, from: from[i], to: to[i], gu });
       });
 
       // The memory, on the two sides that face the rest of the board.
-      gpu.vram = [];
-      let ring = null; // the first of its bundles: one colour for all of it
-      for (const [out, across, corner] of [[into, along, at(gu + size, gv)], [along, into, at(gu, gv + size)]]) {
-        const spot = (k, w) => add(corner, add(scale(out, k), scale(across, w)));
-        for (const w of full ? [0, size - VRAM.size] : [randInt(0, size - VRAM.size)]) {
-          const pins = (k) => Array.from({ length: VRAM.lines }, (_, i) => spot(k, w + 1 + i));
-          const chip = {
-            kind: 'soic', type: 'vram', fixed: true, ...boxOf([spot(gap + 2, w), spot(gap + 2 + VRAM.size, w + VRAM.size)]),
-            sides: [{ out: scale(out, -1), pins: pins(gap + 1) }], label: '',
-          };
-          addPart(chip);
-          // It is drawn right out over its pins (drawPart), so nothing may end by them either.
-          for (const end of [w, w + VRAM.size]) grid.set(...spot(gap + 1, end), PART);
-          gpu.vram.push(chip);
-          const bus = wireAcross(gpu, pins(1), chip, pins(gap + 1), out);
-          ring = ring || bus;
-          for (const trace of bus) trace.net = ring;
-        }
-        if (full) smallRow(gpu, sideTo(out), 'cap', { most: 3, least: 2 });
-      }
+      memoryRound(gpu, [[into, along, at(gu + size, gv)], [along, into, at(gu, gv + size)]], gap, full);
 
       const edge = {
         kind: 'slot', type: 'edge', fixed: true, ...boxOf([at(start, 0), at(start + long, CARD_DEEP)]),
@@ -2856,8 +2962,11 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     if (kind === 'control') relayBank();
     power = powerCorner();
     if (set.card && !first) portsOnTop = cardEdge();
+    // Its GPU comes with a port of its own on a big one. (On a smaller one it goes in later.)
+    const beside = kind === 'control' && seenCols * seenRows >= 15000 ? graphicsUnit() : null;
     const ports = parts.length;
-    if (portsOnTop === null) portsOnTop = portRow(phone ? shuffle([...KINDS.desktop.ports]).slice(0, 1) : set.mixed ? shuffle([...set.ports]) : set.ports);
+    if (portsOnTop === null) portsOnTop = portRow(phone ? shuffle([...KINDS.desktop.ports]).slice(0, 1) : set.mixed ? shuffle([...set.ports]) : set.ports, beside);
+    if (portsOnTop === null) portsOnTop = beside;
     if (kind === 'desktop' && portsOnTop !== null && seenCols * seenRows >= 15000) {
       const row = parts.slice(ports).filter((part) => part.kind === 'port').map((part) => centre(part)[portsOnTop ? 0 : 1]);
       audioCorner(portsOnTop, row.reduce((sum, v) => sum + v, 0) / row.length);
@@ -2884,6 +2993,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   // (A server's drive waits for its regulators, which its row of lights is for.)
   if (!roomy && radio) radio();
   if (!roomy && !phone && kind !== 'server') slots();
+  if (!roomy && kind === 'control') graphicsUnit(); // there is always room for some kind of GPU, seldom for a drive
   if (phone) repeatedBlock();
   // The regulators go by the power corner, and on a big screen some more elsewhere. A
   // laptop's or tablet's board has room for two at most; a phone's has none to spare.
@@ -2892,7 +3002,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   if (kind === 'server') railLights(power || [0, 0]);
   if (roomy && radio) radio();
   if (kind === 'server') managementChip();
-  const memory = () => { if (kind !== 'server' && !set.card) memoryBus(); }; // (those have theirs)
+  // (Those have theirs, and so has a control board whose GPU is the chip with it: graphicsUnit.)
+  const memory = () => { if (kind !== 'server' && !set.card && !parts.some((part) => part.memory)) memoryBus(); };
   const edges = kind !== 'router' && !set.card; // is there any use for more of them on the edges?
   if (!phone && roomy) {
     if (kind === 'laptop') slots(); // its one, for the drive: not to be crowded out
@@ -3038,7 +3149,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     fanHeaders(Math.min(set.fans, room >= TWO_COLUMNS ? 3 : roomy ? 2 : 1));
   }
   // The chips behind the ports first (but the sound chip, which has gone already).
-  for (const part of parts.filter((other) => other.port && !other.hub && !other.way)) inland(part, 6);
+  for (const part of parts.filter((other) => (other.port || other.linked) && !other.hub && !other.way)) inland(part, 6);
   connectAll(parts.slice());
   // Once the board's own nets are in, a neighbour of MKb<3 whose links lead only into a
   // small cluster (a connector, a lone chip) reaches further: links to parts outside what
@@ -3063,6 +3174,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
   // The same for a port's chip that got nowhere: from it, or from what it is wired to.
   for (const { reached } of portsCutOff({ chips: parts, traces })) [...reached].some((part) => joins(part) && inland(part, 10, reached));
   const relayed = parts.some((part) => part.type === 'relay');
+  // A window this small never has room for relays, so it is no use trying again for them.
+  const relayless = seenCols < 60 || Math.max(seenCols, seenRows) < 90;
   const cornered = parts.some((part) => part.label === CONTROLLER) && parts.filter((part) => part.type === 'fet').length > 2;
   const small = seenCols * seenRows < PORT_ROOM;
   yield {
@@ -3072,17 +3185,17 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, kind }) 
     // narrow window: one seldom fits there, and every layout tried costs time. The same goes
     // for a regulator, and for what makes it the kind of board it is. A full-size one but a
     // router's has its drive as well.
-    ports: small ? kind !== 'control' || (relayed && (cornered || seenCols < 75)) : (parts.some((part) => part.kind === 'port') && parts.some((part) => part.type === 'reg')
+    ports: small ? kind !== 'control' || relayless || (relayed && (cornered || seenCols < 75)) : (parts.some((part) => part.kind === 'port') && parts.some((part) => part.type === 'reg')
       && (!radio || frames.length > 0) && (kind !== 'server' || (parts.some((part) => part.label === 'BMC') && (!roomy || parts.some((part) => part.label === 'FLASH'))))
       && (!set.card || seenCols < CARD_COLS || parts.some((part) => part.type === 'edge'))
-      && (kind !== 'control' || relayed)
+      && (kind !== 'control' || (relayed && parts.some((part) => part.label === 'GPU')))
       && (!roomy || kind === 'router' || (set.card && seenCols < CARD_COLS) || parts.some((part) => part.type === 'm2'))),
     // (The power corner goes in first on every other kind, so it only ever comes out short, or
     // not at all, on a card or beside a control board's relays. A small window seldom has room
     // for both, so there the relays come first, being what makes it that board, and the corner is
     // only looked for, a while, and in a narrow one not even that: `ports`. After PORT_TRIES, or
-    // in one narrower than the relays are deep, there is no use in waiting for either.)
-    powered: kind === 'control' && small ? relayed || cramped || seenCols < 60 : (kind !== 'control' && !set.card) || cornered,
+    // in one too small for relays, there is no use in waiting for either.)
+    powered: kind === 'control' && small ? relayed || cramped || relayless : (kind !== 'control' && !set.card) || cornered,
     open: shutIn({ chips: parts, traces }).length === 0 && portsCutOff({ chips: parts, traces }).length === 0,
   };
   finish(parts.slice());

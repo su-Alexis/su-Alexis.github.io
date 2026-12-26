@@ -1818,10 +1818,10 @@ test('each kind of board has only the parts that belong on it', () => {
     laptop: ['pcie', 'sata', 'atx', 'header', 'lan', 'antenna', 'digits', 'BMC', 'SWITCH', 'NIC', 'edge', 'dp', 'vram', 'jack', 'round'],
     server: ['hdmi', 'antenna', 'coax', 'ribbon', 'digits', 'SWITCH', 'RADIO', 'GPU', 'CODEC', 'edge', 'dp', 'vram', 'jack', 'round'],
     router: ['usb', 'hdmi', 'slot', 'sata', 'atx', 'fan', 'coax', 'ribbon', 'digits', 'BMC', 'GPU', 'CODEC', 'dp', 'vram', 'jack', 'round'],
-    control: ['hdmi', 'pcie', 'atx', 'fan', 'antenna', 'coax', 'ribbon', 'digits', 'BMC', 'SWITCH', 'RADIO', 'GPU', 'CODEC', 'edge', 'dp', 'vram', 'jack', 'round'],
+    control: ['pcie', 'atx', 'fan', 'antenna', 'coax', 'ribbon', 'digits', 'BMC', 'SWITCH', 'RADIO', 'CODEC', 'edge', 'dp', 'jack', 'round'],
     graphics: ['usb', 'lan', 'pcie', 'sata', 'atx', 'antenna', 'coax', 'ribbon', 'digits', 'cell', 'button', 'BMC', 'SIO', 'SoC', 'SWITCH', 'NIC', 'RADIO', 'CODEC', 'PHY', 'HUB', 'CPU_FAN', 'jack', 'round'],
   };
-  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'], graphics: ['hdmi', 'dp', 'edge', 'vram', 'GPU', 'fan', 'm2'], control: ['lan', 'usb', 'relay', 'terminal', 'dip', 'm2'] };
+  const always = { desktop: ['usb', 'hdmi', 'lan', 'digits', 'm2'], laptop: ['usb', 'hdmi', 'coax', 'RADIO', 'm2', 'ribbon'], server: ['lan', 'BMC', 'FLASH', 'NIC', 'm2'], router: ['lan', 'antenna', 'RADIO', 'SWITCH'], graphics: ['hdmi', 'dp', 'edge', 'vram', 'GPU', 'fan', 'm2'], control: ['lan', 'usb', 'hdmi', 'relay', 'terminal', 'dip', 'GPU', 'vram', 'm2'] };
   for (const board of [...desktops, ...edgeBoards, ...narrowBoards]) for (const what of never[board.kind]) assert.ok(!has(board, what), `no ${what} on a ${board.kind}'s`);
   for (const [kind, odd] of [['server', /AUDIO|LPT/], ['router', /AUDIO|LPT|FPANEL|USB/], ['graphics', /AUDIO|LPT|FPANEL|USB|COM/], ['control', /AUDIO|LPT/]]) {
     for (const board of ofKind(kind)) for (const { text } of board.print.texts.filter((one) => /^J\d+ /.test(one.text))) assert.doesNotMatch(text, odd, `on a ${kind}'s`);
@@ -2222,6 +2222,48 @@ test('relays carry on as they were on the next page, and nonsense from storage i
     const at = JSON.stringify(hostile.switches());
     hostile.restore(null, bad);
     assert.equal(JSON.stringify(hostile.switches()), at, JSON.stringify(bad));
+  }
+});
+
+// (Owner request, December 26, 2026: a GPU on every one, after a boot that had none.)
+test('every control board has one GPU, with as much memory and as good a port as there is room for', () => {
+  const sizes = [[307, 164, 4], [192, 95, 2], [154, 73, 0], [137, 63, 0], [118, 75, 0], [82, 111, 0], [96, 95, 0], [110, 70, 0], [80, 60, 0], [64, 95, 0], [58, 95, 0]];
+  for (const [cols, rows, least] of sizes) {
+    for (let seed = 1; seed <= 4; seed += 1) {
+      const board = planBoard(cols, rows, Math.min(40, Math.round((cols * rows) / 750)), seed, { cols, rows }, 'control');
+      const where = `${cols}x${rows}, seed ${seed}`;
+      const gpus = board.chips.filter((part) => part.label === 'GPU');
+      assert.equal(gpus.length, 1, `one of them, ${where}`);
+      const [gpu] = gpus;
+      const hero = board.chips.find((part) => part.hero);
+      assert.ok((gpu.x1 - gpu.x0) * 1.4 <= hero.x1 - hero.x0, `well short of MKb<3, ${where}`);
+      assert.ok(gpu.x0 > 0 && gpu.y0 > 0 && gpu.x1 < cols && gpu.y1 < rows, `in view, ${where}`);
+      const vram = typed(board, 'vram');
+      assert.ok(vram.length >= least, `${vram.length} memory chips, ${where}`);
+      assert.deepEqual(new Set(gpu.vram || []), new Set(vram), `all of it the GPU's, ${where}`);
+      const lines = vram.flatMap((chip) => board.traces.filter((t) => t.end === chip || t.chip === chip));
+      assert.ok(lines.length === vram.length * 5 && lines.every((t) => t.chip === gpu), `five lines to each, ${where}`);
+      if (vram.length) assert.equal(new Set(lines.map(reach)).size, 1, `every one of them as long, ${where}`);
+      // It is there for the rest of the board, not only for its own memory and screen.
+      // (A row of resistors on a bus is no chip, but the bus goes on through it.)
+      const own = new Set([hero, gpu.memory, ...vram]);
+      const reached = new Set([gpu]);
+      for (const part of reached) {
+        for (const t of board.traces) {
+          if (!isNet(t) || (t.chip !== part && t.end !== part)) continue;
+          const other = t.chip === part ? t.end : t.chip;
+          if (!own.has(other) && (!other.fixed || other.type === 'series')) reached.add(other);
+        }
+      }
+      const others = [...reached].filter((part) => part !== gpu && part.type !== 'series');
+      assert.ok(others.length >= 4, `wired to the board (${others.length} chips), ${where}`);
+      // Its own port, on a big one always, and all the ports on one edge, as on a real panel.
+      const [screen] = typed(board, 'hdmi');
+      if (least === 4) assert.ok(screen, `a port of its own, ${where}`);
+      if (screen) assert.ok(screen === gpu.port && portSteps(board, screen).at(-1)[0].end === gpu, `straight to it, ${where}`);
+      const ports = board.chips.filter((part) => part.kind === 'port');
+      assert.ok(new Set(ports.map((port) => String(port.sides[0].out))).size <= 1, `on one edge, ${where}`);
+    }
   }
 });
 
