@@ -1313,3 +1313,19 @@ export function kindOf(seed) {
 }
 export const SMALL_NAMES = ['TPM', 'ROM', 'HSM', 'PMIC', 'CODEC', 'EMMC', 'CLKGEN', 'CPLD', 'RTC'];
 export const BLOCK_NAMES = ['PHY', 'HUB', 'ADC', 'RETIMER'];
+
+// Where the page leaves a desktop's board in view, in cells, for a window this big: down each
+// margin beside the modules, from under where its shells stand when the page has loaded
+// (sideLayout in ui/terminal-ui.js; --content-width in theme.css, less .site-main's padding).
+// Only a good place for something to be read: a visitor may move the shells anywhere. The
+// numbers are copied, not measured, so that a board does not depend on the page it is on.
+export function openView(cols, rows) {
+  const column = Math.min(108.8, Math.max(76.8, cols - 80)) - 4.8;
+  const margin = Math.floor((cols - 1.5 - column) / 2); // (1.5: the scrollbar)
+  const top = 5.2;
+  const half = (rows - top - 1.6) / 2;
+  const left = Math.ceil(top + Math.min(43, half) * 2 + 0.8); // under tty2
+  const right = Math.ceil(top + half * 0.8); // under tty3
+  return [{ x0: 4, y0: left + 1, x1: margin - 2, y1: rows - 5 }, { x0: cols - margin, y0: right + 1, x1: cols - 5, y1: rows - 5 }]
+    .filter((box) => box.x1 - box.x0 >= 10 && box.y1 - box.y0 >= 10);
+}

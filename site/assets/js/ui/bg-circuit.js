@@ -9,7 +9,8 @@
 // each frame only copies it and draws the pulses, and resizing the window shows more or
 // less of the same board. Data flows between parts over their nets as chains of cause and
 // effect (makeTraffic, below); each part also works through its stubs, resistors and
-// escaping buses on a slow cycle (makeAmbient), so every wire lights up now and then.
+// escaping buses on a slow cycle (makeAmbient), so every wire lights up now and then. What a
+// visitor does adds a little to that (makeReactions).
 //
 // Decorative only, on a transparent canvas; the part labels are fixed strings and numbers
 // drawn with fillText.
@@ -21,8 +22,9 @@ import { SESSION_KEYS } from '../core/constants.js';
 import { COLORS, planBoard } from './circuit-layout.js';
 import { CELL, rand, add, scale, dot, shuffle, isLogic, isNet, allPins, outline, centre, SIGNAL, COPPER, INPUT_PARTS, PLATE } from './circuit-parts.js';
 
-// (planBoard is the only thing with a seed: what moves on the board is new every time.)
-const random = Math.random;
+// (planBoard is the only thing with a seed: what moves on the board is new every time.
+// Looked up at each call, for the tests to put numbers of their own in its place.)
+const random = () => Math.random();
 
 const AREA_PER_PART = 75000; // px^2 of board per main part
 const MIN_PARTS = 3;
@@ -65,6 +67,16 @@ const NEGLECT = 8; // seconds a link in view may go without data before it start
 const MAX_HOPS = 10; // a chain of transfers ends after this many
 const REPLY_CHANCE = 0.25; // a part answers back on the bus it was reached on
 const CARRY_ON = 0.85; // chance a part passes data on once it arrives
+// What a visitor sets off (makeReactions), over and above all that.
+const MAX_GUESTS = 40; // pulses at once
+const GUEST_LINES = 3; // the most lines of a bus it takes
+const GUEST_SPEED = 340; // px a second: quicker than the rest, for the board to seem prompt
+const MAX_COMMANDS = 2; // on their way across the board at once
+const MAX_KEYS = 2; // keys waiting for the cable: faster typing than it carries runs together
+const MAX_KEY_WORDS = 10; // and on it at once, so that they leave the rest some room
+const MOVE_GAP = 0.8; // seconds between two beats of a mouse on the move (a real one's come 125 or more a second)
+const GUEST_WAIT = 1.2; // seconds a word waits for its next bus to clear before it looks for a way round
+const GUEST_PATIENCE = 6; // and before it gives up
 const TAIL = 10; // dots in a pulse's tail
 const AMBIENT_TAIL = 6; // shorter, on the quiet lines: a quick blip, not a streak
 const TAIL_GAP = 4; // px between tail dots
@@ -306,8 +318,10 @@ export function makeCodes(parts, { booting = false } = {}) {
 // The buzzer's one beep (buzzer in circuit-layout.js; owner go, December 26, 2026): a board
 // gives a single short one when it has started and all is well. So it waits until the display
 // says so, if there is one (makeCodes), and for the signal to get to it; after that it is
-// silent for as long as the board is on, whatever its line does, for a beep later on would be
-// an alarm. Seen, not heard: rings that spread from its hole (rings). Exported for tests.
+// silent for as long as the board is on, whatever its line does, but for a command that failed
+// (call; owner request, December 26, 2026, for more to react to the visitor): the bell of a
+// terminal is this very buzzer. Seen, not heard: rings that spread from its hole (rings).
+// Exported for tests.
 const BEEP = 0.9; // seconds
 const BEEP_RING = 0.5; // seconds each ring takes to spread and fade
 const BEEP_STEP = 0.15; // from one ring to the next
@@ -318,6 +332,8 @@ export function makeBeeper(parts, codes, { booting = false } = {}) {
   return {
     buzzer,
     tick(dt) { age += dt; },
+    // One more, as soon as a signal gets to it; not on top of one that is still going.
+    call() { if (buzzer && age >= BEEP) due = true; },
     poke(part) {
       if (!due || part !== buzzer || (codes.display && codes.code() !== CODES[CODES.length - 1])) return;
       due = false;
@@ -1511,19 +1527,21 @@ function drawFrame(b, { pads, vias }) {
 // ones that make up each figure: a at the top, then clockwise, g across the middle.
 const SEGMENTS = Object.freeze({ a: [0, 0, 1, 0], b: [1, 0, 1, 1], c: [1, 1, 1, 2], d: [0, 2, 1, 2], e: [0, 1, 0, 2], f: [0, 0, 0, 1], g: [0, 1, 1, 1] });
 const FIGURES = Object.freeze({ 1: 'bc', 2: 'abged', 4: 'fgbc', 9: 'abcdfg', A: 'abcefg', B: 'cdefg', F: 'aefg' });
-const DIGIT = 13; // px across
+const DIGIT = 0.22; // of the display's width, each across
 function strokeDigits(b, part, code, ink, wide) {
   const [x, y, w, h] = outline(part);
+  const size = Math.round(w * DIGIT);
+  const gap = Math.round(w * 0.18); // between the two
   b.save();
   b.lineCap = 'butt';
   b.strokeStyle = ink;
-  b.lineWidth = wide;
+  b.lineWidth = wide * (size / 13);
   b.beginPath();
   [...code].forEach((figure, i) => {
-    const left = x + w / 2 + (i ? 5.5 : -5.5 - DIGIT);
-    const top = y + h / 2 - DIGIT;
+    const left = x + w / 2 + (i ? gap / 2 : -gap / 2 - size);
+    const top = y + h / 2 - size;
     for (const name of FIGURES[figure] || 'abcdefg') {
-      const [ax, ay, bx, by] = SEGMENTS[name].map((v) => v * DIGIT);
+      const [ax, ay, bx, by] = SEGMENTS[name].map((v) => v * size);
       // Cut back at both ends, so the segments stand apart as real ones do.
       const [dx, dy] = [Math.sign(bx - ax) * 2, Math.sign(by - ay) * 2];
       b.moveTo(left + ax + dx, top + ay + dy);
@@ -1913,6 +1931,9 @@ function makeWires() {
 //     (`toward`).
 //     A transfer is a train of beats on each of its lines, as many as the bus would
 //     send (burstFor).
+//   - carry() puts a visitor's data on a link (makeReactions). It keeps the lane rule like
+//     anything else, but nothing above counts it: not the target, the cap, whose turn a bus
+//     is, or what is kept from page to page. So the board idles just the same with it.
 // Exported for tests; it uses no DOM.
 export function makeTraffic(links, { target = 8, visible = () => true, maxPulses = MAX_PULSES } = {}) {
   const byPart = new Map();
@@ -1942,6 +1963,8 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
   const counts = (link) => !flowOf(link);
   let clock = 0;
   let active = 0; // transfers on the wire, plus parts about to act
+  let guests = 0; // pulses that carry() put there
+  const full = () => pulses.length - guests >= maxPulses;
   // When each link last carried data; never-used links start slightly apart, at random.
   const lastSent = new Map(links.map((link) => [link, -1 - random()]));
   const staleness = (link) => (lastSent.get(link) ?? 0) + random() * 0.6;
@@ -2049,10 +2072,40 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
     return rest.some((o) => o !== pick && send(o.link, o.forward, hops, color, cause, o === back));
   }
 
+  // Sends `beats` on a few of this link's lines, or on just these `lanes` of it (straight on
+  // through a part); null when it cannot go yet.
+  function carry(link, forward, beats, lanes = null) {
+    const inward = !forward;
+    if (!allowed(link, forward) || link.lines.some((trace) => wires.against(trace, inward))) return null;
+    let speed = GUEST_SPEED;
+    const lines = link.lines.filter((trace) => {
+      const lane = wires.lane(trace, inward);
+      if (!lane.ok || (lanes && !lanes.includes(trace.lane))) return false;
+      speed = Math.min(speed, lane.speed);
+      return true;
+    }).slice(0, GUEST_LINES);
+    if (!lines.length || guests + lines.length * beats > MAX_GUESTS) return null;
+    const color = toneColour(link.lines[0]);
+    const transfer = { from: forward ? link.a : link.b, to: forward ? link.b : link.a, link, color, guest: true, left: lines.length * beats, packets: beats, lanes: lines.map((trace) => trace.lane) };
+    for (const trace of lines) {
+      for (let k = 0; k < beats; k += 1) {
+        const pulse = { trace, d: -k * trainSpacing(TAIL), speed, color, inward, transfer };
+        pulses.push(pulse);
+        wires.add(pulse);
+      }
+    }
+    guests += transfer.left;
+    return transfer;
+  }
+
   return {
     pulses,
     log,
-    // Moves everything on by dt seconds; returns the parts data reached, with its colour.
+    allowed,
+    beyond,
+    carry,
+    // Moves everything on by dt seconds; returns the parts data reached, with its colour
+    // (and the transfer, if carry() sent it).
     tick(dt) {
       clock += dt;
       const reached = [];
@@ -2064,9 +2117,10 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
         wires.remove(pulse);
         const { transfer } = pulse;
         transfer.left -= 1;
+        if (transfer.guest) guests -= 1;
         if (transfer.left) continue;
-        reached.push({ part: transfer.to, color: transfer.color });
-        if (!counts(transfer.link)) continue;
+        reached.push({ part: transfer.to, color: transfer.color, guest: transfer.guest ? transfer : null });
+        if (transfer.guest || !counts(transfer.link)) continue;
         active -= 1;
         if (transfer.to.through) {
           queue.push({ at: clock + 0.02, part: transfer.to, came: transfer.link, hops: transfer.hops, color: transfer.color, cause: transfer });
@@ -2082,7 +2136,7 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
         active -= 1;
         // Every bus busy against it: the part holds the data a moment and tries again,
         // a few times at most.
-        if (pulses.length < maxPulses && !act(due) && (due.tries || 0) < 8) {
+        if (!full() && !act(due) && (due.tries || 0) < 8) {
           queue.push({ ...due, at: clock + rand(0.12, 0.3), tries: (due.tries || 0) + 1 });
           active += 1;
         }
@@ -2090,11 +2144,11 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
       // MKb<3's inputs, on their own clocks (heroFlow), over and above the chains below.
       // A rail that cannot go yet (data still clearing its lane) keeps its turn, so the
       // beat comes a frame late at most instead of skipping.
-      if (feeds.length && clock >= feedAt && pulses.length < maxPulses) {
+      if (feeds.length && clock >= feedAt && !full()) {
         const feed = stalest(feeds);
         feedAt = feed && visible(feed) && send(feed, toHero(feed), 0, COLORS[0], null) ? clock + FEED_GAP : clock + 0.05;
       }
-      if (rails.length && clock >= railAt && pulses.length < maxPulses) {
+      if (rails.length && clock >= railAt && !full()) {
         const rail = rails[railNext % rails.length];
         if (!visible(rail) || send(rail, toHero(rail), 0, COLORS[2], null)) {
           railNext += 1;
@@ -2104,7 +2158,7 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
       // No wire is left dark for long: a link in view that has carried nothing for
       // NEGLECT seconds starts a chain of its own now, busy board or not (a big board's
       // quietest link could otherwise wait its turn for most of a minute).
-      if (links.length && pulses.length < maxPulses) {
+      if (links.length && !full()) {
         const idle = stalest(links);
         if (idle && visible(idle) && clock - (lastSent.get(idle) ?? 0) > NEGLECT) {
           if (!begin(idle, true)) begin(idle, false);
@@ -2112,11 +2166,11 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
       }
       // The heart of the board: a good share of new chains start on MKb<3's own buses,
       // so its wires are the busiest (owner request, October 16, 2026).
-      if (active < target && pulses.length < maxPulses && heartLinks.length && random() < HEART_SHARE) {
+      if (active < target && !full() && heartLinks.length && random() < HEART_SHARE) {
         const beat = stalest(heartLinks);
         if (beat && visible(beat)) send(beat, random() < 0.5, 0, toneColour(beat.lines[0]), null);
       }
-      if (active < target && pulses.length < maxPulses && links.length) {
+      if (active < target && !full() && links.length) {
         const fresh = stalest(links);
         // The stalest link busy against a new chain: a few others in view instead.
         if (!begin(fresh, random() < 0.5)) {
@@ -2129,7 +2183,7 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
       return reached;
     },
     kick(part) {
-      if (active < target && pulses.length < maxPulses) act({ part, came: null, hops: 0, color: COLORS[0], cause: null });
+      if (active < target && !full()) act({ part, came: null, hops: 0, color: COLORS[0], cause: null });
     },
     // What is on the wire, as plain numbers (owner request, October 14, 2026: the pulses
     // keep their places from page to page). Links are named by index, so this only makes
@@ -2141,6 +2195,7 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
       const index = new Map(links.map((link, i) => [link, i]));
       const groups = new Map();
       for (const pulse of pulses) {
+        if (pulse.transfer.guest) continue;
         if (!groups.has(pulse.transfer)) groups.set(pulse.transfer, { speed: pulse.speed, lines: [] });
         groups.get(pulse.transfer).lines.push([pulse.transfer.link.lines.indexOf(pulse.trace), Math.round(pulse.d)]);
       }
@@ -2185,6 +2240,215 @@ export function makeTraffic(links, { target = 8, visible = () => true, maxPulses
         queue.push({ at: clock + ms / 1000, part: atB ? came.b : came.a, came, hops, color: COLORS[colour], cause: null });
         active += 1;
       }
+    },
+  };
+}
+
+// The board notices its visitor (owner request, December 26, 2026: keep the level idle flow
+// as it is, and add a level of reaction on top). Each thing they do comes in where it would
+// on a real board, and goes on over real nets:
+//   key      a key or a click, from the keyboard or mouse: one beat in from the USB port to
+//            the chip that runs it.
+//   move     the mouse on the move: the same, one beat every MOVE_GAP.
+//   scroll   the picture on the screen changes: the graphics chip fetches it from one of its
+//            memory chips, each in turn, and sends it out of the HDMI port.
+//   command  Enter at a prompt: a word in from the USB port, on from chip to chip the
+//            shortest way to MKb<3, which looks something up in its memory. The chip behind
+//            the port also has the one that runs the relays switch one. The picture changes
+//            too.
+//   page     another page came in: the request goes out of the network port, and once it is
+//            gone the answer, longer, comes back in and on to MKb<3. The chip behind the port
+//            also sends it to the drive, to keep, as a browser does. The picture changes too.
+// (Moves, scrolls, and what MKb<3 does about it: owner request the same day, for a bit more of
+// it across the board. A command that failed also sounds the buzzer: startCircuit, makeBeeper.)
+// They only ever add to what makeTraffic does (carry), at most MAX_GUESTS pulses, and one
+// that finds no room or no port in view is let go: a busy visitor never floods the board.
+// No more is known here than which of the three it was, never which key.
+// Exported for tests; it uses no DOM. tick gets the transfers that tick of makeTraffic
+// finished, and returns the ports that sent something, for them to light up, and as { order }
+// a chip that has been told to switch a relay. `switchers`: the chips that can.
+export function makeReactions(links, traffic, { visible = () => true, switchers = new Set() } = {}) {
+  const byPart = new Map();
+  for (const link of links) {
+    for (const [part, forward] of [[link.a, true], [link.b, false]]) {
+      if (!byPart.has(part)) byPart.set(part, []);
+      byPart.get(part).push({ link, forward });
+    }
+  }
+  const farEnd = ({ link, forward }) => (forward ? link.b : link.a);
+  const portOf = (type) => [...byPart].find(([part, steps]) => part.kind === 'port' && part.type === type && steps.some(({ link }) => visible(link)))?.[0];
+  const lengthOf = (link) => link.lines.reduce((sum, trace) => sum + trace.length, 0) / link.lines.length;
+
+  // The shortest way over nets in view from a part to the first one that `there` accepts, as
+  // steps ({ link, forward }); null for none. MKb<3's power lines carry no data, and what
+  // stands behind a port leads only straight on (`through`). `back`: a way to be taken from
+  // its far end, so that is the way its links have to allow. `not`: a link to keep off.
+  function route(from, there, { back = false, not = null } = {}) {
+    const best = new Map([[from, { cost: 0, step: null, before: null }]]);
+    const open = new Set([from]);
+    while (open.size) {
+      let part = null;
+      for (const other of open) if (!part || best.get(other).cost < best.get(part).cost) part = other;
+      open.delete(part);
+      const here = best.get(part);
+      if (part !== from && there(part)) {
+        const way = [];
+        for (let at = here; at.step; at = best.get(at.before)) way.unshift(at.step);
+        return way;
+      }
+      const on = part.through && here.step ? [traffic.beyond(part, here.step.link)] : byPart.get(part);
+      for (const step of on) {
+        if (!step || step.link === not || !visible(step.link) || heroFlow(step.link.lines[0]) === 'rail' || !traffic.allowed(step.link, step.forward !== back)) continue;
+        const to = farEnd(step);
+        // (The 40 is about what a chip's moment to act comes to, in px at GUEST_SPEED.)
+        const cost = here.cost + lengthOf(step.link) + 40;
+        if (best.has(to) && best.get(to).cost <= cost) continue;
+        best.set(to, { cost, step, before: part });
+        open.add(to);
+      }
+    }
+    return null;
+  }
+
+  // Words on their way: { kind, way, at, beats, due, since, lanes, sent, turned, spare }. `at`: which
+  // step of its way it is on; `sent`: the transfer it is on the wire as, or null while it
+  // waits, since `since`; `turned`: it has looked for a way round once, and that is enough;
+  // `spare`: it can do without its first step if that stays busy; `taken`: a chip has it.
+  const words = [];
+  let clock = 0;
+  let keys = 0;
+  let moveAt = 0; // when the mouse may next be heard from
+  const turns = { vram: 0, memory: 0 }; // whose turn it is
+  const going = (...kinds) => words.some((word) => kinds.includes(word.kind));
+  const post = (kind, way, beats, wait = 0, spare = false) => {
+    if (way && way.length) words.push({ kind, way, at: 0, beats, due: clock + wait, since: clock + wait, lanes: null, sent: null, turned: false, spare, taken: false });
+  };
+  const back = ({ link, forward }) => ({ link, forward: !forward });
+  // The next in turn of the buses from this part to parts of its own (`mine`), as a step out.
+  const inTurn = (part, whose, mine) => {
+    const steps = byPart.get(part).filter((step) => mine(step) && visible(step.link) && traffic.allowed(step.link, true) && traffic.allowed(step.link, false));
+    if (!steps.length) return null;
+    turns[whose] += 1;
+    return steps[turns[whose] % steps.length];
+  };
+  const isChip = (part) => !part.through;
+  const isHero = (part) => part.hero;
+  // From a port to its chip, and from there to MKb<3 if there is a way.
+  function inward(port) {
+    const first = route(port, isChip);
+    if (!first) return null;
+    return [...first, ...(route(farEnd(first[first.length - 1]), isHero) || [])];
+  }
+  // The same first part the other way: from its chip out to a port.
+  const outward = (port) => {
+    const way = port && route(port, isChip, { back: true });
+    return way ? way.reverse().map(back) : null;
+  };
+  // One at a time: a screen that changes again meanwhile shows it in the same one.
+  const picture = () => {
+    if (going('picture')) return;
+    const out = outward(portOf('hdmi'));
+    if (!out) return;
+    const [{ link, forward }] = out;
+    const store = inTurn(forward ? link.a : link.b, 'vram', (step) => farEnd(step).type === 'vram');
+    if (store) post('picture', [back(store), ...out], 2, 0, true);
+    else post('picture', out, 2, 0.4);
+  };
+  // What a word sets off at the first chip that has it, while it goes on itself: sent from there
+  // and not from MKb<3, which is often most of the board away, it still looks like the visitor's
+  // doing. One of each at a time, and behind the word itself where they go the same way.
+  function pass({ kind }, part, orders) {
+    if (kind === 'command' && !going('order')) {
+      if (switchers.has(part)) orders.push({ order: part });
+      else post('order', route(part, (other) => switchers.has(other)), 1, 0.3);
+    } else if (kind === 'answer' && !going('save')) post('save', route(part, (other) => other.onCard && isChip(other)), 2, 0.3);
+  }
+  // And where it ends.
+  function follow({ kind, way }, part, orders) {
+    if (kind === 'page') post('answer', inward(part), 4, 0.5);
+    else if (kind === 'order') orders.push({ order: part });
+    else if (kind === 'look') post('found', way.map(back), 3, 0.1);
+    else if (kind === 'command' && isHero(part) && !going('look', 'found')) {
+      const memory = inTurn(part, 'memory', ({ link }) => link.lines[0].heroSide === 'left');
+      if (memory) post('look', [memory], 1, 0.1);
+    }
+  }
+
+  // Is anything still waiting to come in from the keyboard or mouse?
+  const atPort = () => words.some((word) => word.at === 0 && !word.sent && ['key', 'move', 'command'].includes(word.kind));
+
+  return {
+    words,
+    visit(kind) {
+      if (kind === 'page') {
+        // One at a time: pages changed faster than that show once.
+        if (going('page', 'answer')) return;
+        post('page', outward(portOf('lan')), 1);
+        picture();
+        return;
+      }
+      if (kind === 'scroll') {
+        picture();
+        return;
+      }
+      // (First, for a mouse says so many times a second.)
+      if (kind === 'move' && clock < moveAt) return;
+      const port = portOf('usb');
+      if (!port) return;
+      if (kind === 'move') {
+        moveAt = clock + MOVE_GAP;
+        if (!keys && !atPort()) post('move', route(port, isChip), 1);
+        return;
+      }
+      if (kind === 'command' && words.filter((word) => word.kind === 'command').length < MAX_COMMANDS) {
+        post('command', inward(port), 3);
+        picture();
+      } else keys = Math.min(MAX_KEYS, keys + 1);
+    },
+    tick(dt, landed = []) {
+      clock += dt;
+      if (keys && words.filter((word) => word.kind === 'key' || word.kind === 'move').length < MAX_KEY_WORDS && !atPort()) {
+        keys -= 1;
+        const port = portOf('usb');
+        post('key', port && route(port, isChip), 1);
+      }
+      const lit = [];
+      for (const transfer of landed) {
+        const word = words.find((other) => other.sent === transfer);
+        if (!word) continue;
+        word.sent = null;
+        word.at += 1;
+        // Straight on through what stands behind a port; a chip takes a moment to act.
+        word.lanes = transfer.to.through ? transfer.lanes : null;
+        word.since = clock;
+        word.due = clock + (transfer.to.through ? 0.02 : 0.15);
+        if (!word.taken && isChip(transfer.to)) {
+          word.taken = true;
+          pass(word, transfer.to, lit);
+        }
+        if (word.at < word.way.length) continue;
+        words.splice(words.indexOf(word), 1);
+        follow(word, transfer.to, lit);
+      }
+      for (const word of [...words]) {
+        if (word.sent || word.due > clock) continue;
+        const { link, forward } = word.way[word.at];
+        word.sent = traffic.carry(link, forward, word.beats, word.lanes);
+        if (word.sent) {
+          if (word.sent.from.kind === 'port') lit.push({ part: word.sent.from, color: word.sent.color });
+          continue;
+        }
+        const here = forward ? link.a : link.b;
+        if (clock - word.since > GUEST_PATIENCE) words.splice(words.indexOf(word), 1);
+        else if (clock - word.since > GUEST_WAIT && word.spare && word.at === 0) {
+          word.spare = false;
+          word.way.shift();
+        } else if (clock - word.since > GUEST_WAIT && !word.turned && isChip(here) && isHero(farEnd(word.way[word.way.length - 1]))) {
+          word.turned = true;
+          word.way.splice(word.at, Infinity, ...(route(here, isHero, { not: link }) || word.way.slice(word.at)));
+        }
+      }
+      return lit;
     },
   };
 }
@@ -2296,6 +2560,7 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
   // Data reaching a part hurries its ordinary round (not MKb<3's feeds or rails).
   const byPart = new Map(parts.filter((p) => !p.flow).map((p) => [p.part, p]));
   let holding = null; // the part waiting for room, if any
+  let orders = 0; // relays switched because of the visitor (order)
   // The rails keep their clock: RAIL_RESERVE of the cap is theirs alone, and the other
   // lines share the rest, so the board filling up never holds a beat back.
   const reserve = parts.some((p) => p.flow === 'rail') ? Math.min(RAIL_RESERVE, Math.floor(cap / 4)) : 0;
@@ -2508,6 +2773,30 @@ export function makeAmbient(quiet, { visible = () => true, cap = MAX_AMBIENT } =
       return landed;
     },
     relays,
+    // What the visitor sets off (makeReactions, startCircuit). The line out to this part has its
+    // turn next, ahead of the others of the chip that drives it, which all still get theirs.
+    // False if there is none in view.
+    call(part) {
+      for (const p of parts) {
+        const i = p.flow ? -1 : p.list.findIndex((bundle) => part && bundle.end === part);
+        if (i < 0 || !inSight(p.list[i])) continue;
+        const [bundle] = p.list.splice(i, 1);
+        if (i < p.next) p.next -= 1;
+        p.list.splice(p.next, 0, bundle);
+        p.at = Math.min(p.at, clock);
+        return true;
+      }
+      return false;
+    },
+    // This chip switches the next of its relays now rather than when it was going to. One still
+    // on its way over is left to get there.
+    order(part) {
+      const own = relays.filter((relay) => relay.gate && relay.gate.chip === part && relay.asked === relay.on && relay.all.some(visible));
+      if (!own.length) return;
+      orders += 1;
+      const relay = own[orders % own.length];
+      relay.at = Math.min(relay.at, clock);
+    },
     // Data reached this part: it drives its next line shortly, unless it just did.
     poke(part) {
       const p = byPart.get(part);
@@ -2595,6 +2884,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
       let codes = makeCodes([]); // the display that shows how far the board has started
       let beeper = makeBeeper([], codes); // and the buzzer that says when it has
       let traffic = makeTraffic([]);
+      let reactions = makeReactions([], traffic); // what the visitor sets off
       let ambient = makeAmbient([]); // stubs, resistors and escaping buses
       let quiet = []; // traces that are not part-to-part nets
       // The board is planned for the whole screen, not just the window (owner report,
@@ -2812,6 +3102,8 @@ export function startCircuit({ still = false, resume = false } = {}) {
         // left for the quiet lines (makeAmbient) to show.
         traffic = makeTraffic(all, { target: Math.max(7, Math.min(42, Math.round(netsInView * 1.15))), visible: seen });
         quiet = traces.filter((trace) => !isNet(trace));
+        const switchers = new Set(quiet.filter((trace) => trace.role === 'gate').map((trace) => trace.chip));
+        reactions = makeReactions(all, traffic, { visible: seen, switchers });
         ambient = makeAmbient(quiet, { visible: inView });
         lights = makeLights(chips, { visible: (dot) => dot.x <= width + 4 && dot.y <= height + 4 });
         leds = makeLeds(chips);
@@ -2852,13 +3144,35 @@ export function startCircuit({ still = false, resume = false } = {}) {
       // pageswap is the moment the slide's picture is taken; pagehide is the fallback
       // where it never fires (no transition), so it does not overwrite a pageswap save.
       let saved = false;
-      // One signal ends all three when the background stops (view.stop): a listener left
-      // on window would keep this whole board in memory, one more for every switch.
+      // One signal ends these, and the visitor's below, when the background stops
+      // (view.stop): a listener left on window would keep this whole board in memory, one
+      // more for every switch.
       const watch = new AbortController();
       const { signal } = watch;
       window.addEventListener('pageswap', () => { saved = true; savePulses(); }, { signal });
       window.addEventListener('pagehide', () => { if (!saved) savePulses(); }, { signal });
       window.addEventListener('pageshow', () => { saved = false; }, { signal });
+
+      // What the visitor does, for the board to notice (makeReactions). Only that a key went
+      // down, the mouse moved, the page scrolled, or Enter at a prompt, gets there: never which
+      // key, where to, or how the command went wrong, and nothing is kept. A held
+      // key counts once, as on a real keyboard (the repeats are the computer's own), and a
+      // sudo prompt shows nothing here either (.is-secret, ui/terminal-ui.js). The keys that
+      // wake the screensaver never reach this. Not for a board that must keep still.
+      if (!still) {
+        document.addEventListener('keydown', ({ key, repeat, target }) => {
+          const at = target instanceof Element ? target : null;
+          if (repeat || (at && at.closest('.is-secret'))) return;
+          reactions.visit(key === 'Enter' && at && at.matches('input') ? 'command' : 'key');
+        }, { signal });
+        document.addEventListener('pointerdown', () => reactions.visit('key'), { signal, passive: true });
+        // (Not a finger's: that drags the page along, which is a scroll.)
+        document.addEventListener('pointermove', ({ pointerType }) => { if (pointerType === 'mouse') reactions.visit('move'); }, { signal, passive: true });
+        document.addEventListener('scroll', () => reactions.visit('scroll'), { signal, passive: true });
+        document.addEventListener('rwa:page', () => reactions.visit('page'), { signal }); // core/router.js
+        // A command failed (ui/terminal-ui.js): the chip that runs the buzzer sounds it.
+        document.addEventListener('rwa:bell', () => { if (ambient.call(beeper.buzzer)) beeper.call(); }, { signal });
+      }
 
       // Any part of the trace in the window, not just its ends (a long line crossing the
       // view with both ends off it used to be counted out, so it hardly ever lit).
@@ -2921,11 +3235,17 @@ export function startCircuit({ still = false, resume = false } = {}) {
         step(dt) {
           // Data between parts (makeTraffic): each part it reaches lights up, and soon
           // drives one of its quiet lines.
-          for (const { part, color } of traffic.tick(dt)) {
+          const reached = traffic.tick(dt);
+          for (const { part, color } of reached) {
             flashes.push({ part, life: 0.5, color });
             ambient.poke(part);
             lights.poke(part);
             leds.poke(part);
+          }
+          // A port lights up as what the visitor did comes in through it.
+          for (const { part, color, order } of reactions.tick(dt, reached.map(({ guest }) => guest).filter(Boolean))) {
+            if (order) ambient.order(order);
+            else flashes.push({ part, life: 0.5, color });
           }
           // An antenna glows with what it picks up, as it does with what it sends.
           for (const { transfer: { from }, d, speed, color } of traffic.pulses) {
@@ -2984,7 +3304,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
                 const d = pulse.d - k * TAIL_GAP;
                 if (d < 0 || d > pulse.trace.length) continue;
                 const [x, y, dx, dy] = pointAt(pulse.trace, pulse.inward ? pulse.trace.length - d : d);
-                const a = (1 - k / (tail + 1)) * strength;
+                const a = (1 - k / (tail + 1)) * (pulse.transfer && pulse.transfer.guest ? 1 : strength); // a visitor's a touch brighter
                 ctx.fillStyle = `rgba(${pulse.color}, ${a.toFixed(3)})`;
                 if (pulse.trace.pair) {
                   // One signal, on both lines of the pair at once.
