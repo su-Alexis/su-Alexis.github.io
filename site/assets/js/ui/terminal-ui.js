@@ -1401,6 +1401,9 @@ export function mountTerminal(primaryRoot) {
       show([cmdLine(raw.slice(0, LIMITS.terminalLineLength)), ...result.lines]);
       shellState.transcript = appendLines(shellState.transcript, [cmdLine(result.valid ? result.echo : NOT_KEPT), ...result.lines]);
       save();
+      // The terminal's bell for a command that failed, seen on the circuit board's buzzer
+      // (ui/bg-circuit.js). It says no more than that. Never from a sudo prompt.
+      if (result.lines.some((line) => line.kind === 'err')) document.dispatchEvent(new Event('rwa:bell'));
       apply(result);
     }
 

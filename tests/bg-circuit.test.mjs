@@ -2626,18 +2626,23 @@ test('MKb<3 has 42% of its dots lit on average, and never more than 48%', () => 
 // The board notices its visitor (owner request, December 26, 2026): what they do adds a
 // little data on top of an idle flow that stays as it is.
 const steps = (traffic, reactions, seconds, each = () => {}) => {
+  const orders = []; // the chips told to switch a relay
   for (let t = 0; t < seconds; t += 1 / 30) {
     each(t);
     const reached = traffic.tick(1 / 30);
-    reactions.tick(1 / 30, reached.map(({ guest }) => guest).filter(Boolean));
+    for (const { order } of reactions.tick(1 / 30, reached.map(({ guest }) => guest).filter(Boolean))) if (order) orders.push(order);
   }
+  return orders;
 };
+const switchersOf = (board) => new Set(board.traces.filter((t) => t.role === 'gate').map((t) => t.chip));
 const guestsOf = (traffic) => traffic.pulses.filter(({ transfer }) => transfer.guest);
 
 test('what a visitor does comes in at the right port and goes on over real nets', () => {
   let [answered, asked] = [0, 0];
+  const seen = { fetched: 0, look: 0, found: 0, order: 0, save: 0 };
   for (const board of [...controls.slice(0, 10), ...fullControls.slice(-3)]) {
     const links = linksOf(board);
+    const switchers = switchersOf(board);
     const where = `${board.cols}x${board.rows}`;
     // Is there any way over the nets from this port to MKb<3, but by its power lines?
     const joined = (type) => {
@@ -2645,21 +2650,25 @@ test('what a visitor does comes in at the right port and goes on over real nets'
       for (const part of reached) for (const { a, b, lines } of links) if ((a === part || b === part) && lines[0].heroSide !== 'bottom') reached.add(a === part ? b : a);
       return [...reached].some((part) => part.hero);
     };
-    for (const visit of ['key', 'command', 'page']) {
+    for (const visit of ['key', 'move', 'scroll', 'command', 'page']) {
       const traffic = makeTraffic(links, { target: 0 });
-      const reactions = makeReactions(links, traffic);
+      const reactions = makeReactions(links, traffic, { switchers });
       const has = (type) => board.chips.some((part) => part.kind === 'port' && part.type === type); // (a small board leaves some ports out)
       const sent = new Map(); // each kind of word -> its transfers, in order
       reactions.visit(visit);
-      steps(traffic, reactions, 90, () => {
+      const orders = steps(traffic, reactions, 90, () => {
         for (const { kind, sent: transfer } of reactions.words) {
           if (!sent.has(kind)) sent.set(kind, []);
           if (transfer && !sent.get(kind).includes(transfer)) sent.get(kind).push(transfer);
         }
       });
       assert.equal(reactions.words.length + guestsOf(traffic).length, 0, 'it all gets there, or is let go');
-      const due = { key: [['key', 'usb']], command: [['command', 'usb'], ['picture', 'hdmi']], page: [['answer', 'lan'], ['page', 'lan'], ['picture', 'hdmi']] }[visit];
-      assert.deepEqual([...sent.keys()].sort(), due.filter(([, port]) => has(port)).map(([kind]) => kind), `${visit}, ${where}`);
+      const due = { key: [['key', 'usb']], move: [['move', 'usb']], scroll: [['picture', 'hdmi']], command: [['command', 'usb'], ['picture', 'hdmi']], page: [['answer', 'lan'], ['page', 'lan'], ['picture', 'hdmi']] }[visit];
+      // What the board does about it depends on what there is a way to.
+      const after = { command: ['look', 'found', 'order'], page: ['save'] }[visit] || [];
+      assert.equal(orders.length, sent.has('order') ? 1 : orders.length && switchers.has(sent.get('command').find(({ to }) => !to.through).to) ? 1 : 0, `one relay for a command, ${where}`);
+      assert.ok(orders.every((part) => switchers.has(part)), `asked of the chip that runs them, ${where}`);
+      assert.deepEqual([...sent.keys()].filter((kind) => !after.includes(kind)).sort(), due.filter(([, port]) => has(port)).map(([kind]) => kind), `${visit}, ${where}`);
       for (const [kind, way] of sent) {
         const [first, last] = [way[0].from, way[way.length - 1].to];
         way.forEach(({ link, from, to, packets }, i) => {
@@ -2669,8 +2678,17 @@ test('what a visitor does comes in at the right port and goes on over real nets'
           assert.ok(link.lines[0].heroSide !== 'bottom', 'never over the power lines of MKb<3');
         });
         assert.ok(!last.through, `to a chip or a port, ${kind}, ${where}`);
-        if (kind === 'key' || kind === 'command') assert.equal(first.type, 'usb', where);
-        if (kind === 'key') assert.ok(way.slice(0, -1).every(({ to }) => to.through), `only as far as the chip behind the port, ${where}`);
+        if (kind in seen) seen[kind] += 1;
+        if (['key', 'move', 'command'].includes(kind)) assert.equal(first.type, 'usb', where);
+        if (kind === 'picture' && first.type === 'vram') seen.fetched += 1;
+        // Out of the graphics chip's own memory if that drives the screen.
+        if (kind === 'picture') assert.equal(first.type === 'vram', links.some(({ a, b }) => a === way.find(({ from }) => !from.through && from.type !== 'vram').from && b.type === 'vram'), `a picture comes from where it is kept, ${where}`);
+        if (kind === 'look') assert.ok(way.length === 1 && first.hero && way[0].link.lines[0].heroSide === 'left', `into MKb<3's memory, ${where}`);
+        if (kind === 'found') assert.ok(way[0].link === sent.get('look')[0].link && last.hero && way[0].packets > sent.get('look')[0].packets, `and more comes back, ${where}`);
+        if (kind === 'order') assert.ok(switchers.has(last), where);
+        // (Its light blinks as data gets to the slot: makeLeds.)
+        if (kind === 'save') assert.ok(last.onCard && way.some(({ to }) => to.label === 'M.2'), `kept on the drive, ${where}`);
+        if (kind === 'key' || kind === 'move') assert.ok(way.slice(0, -1).every(({ to }) => to.through), `only as far as the chip behind the port, ${where}`);
         if (kind === 'picture') assert.equal(last.type, 'hdmi', where);
         if (kind === 'page') assert.equal(last.type, 'lan', `the request goes out, ${where}`);
         if (kind === 'answer') assert.ok(first.type === 'lan' && way[0].packets > sent.get('page')[0].packets, `and the longer answer comes in, ${where}`);
@@ -2680,6 +2698,7 @@ test('what a visitor does comes in at the right port and goes on over real nets'
       }
     }
   }
+  for (const [kind, count] of Object.entries(seen)) assert.ok(count >= 3, `${kind} on ${count} boards`);
   assert.ok(asked >= 6 && answered >= asked * 0.8, `where there is a way to MKb<3 they get there (${answered} of ${asked})`);
 });
 
@@ -2692,23 +2711,24 @@ test('a board with nobody there is not changed at all, and a busy visitor never 
   for (let t = 0; t < 20; t += 1 / 30) alone.tick(1 / 30);
   rolls = start;
   const watched = makeTraffic(links, { target: 30 });
-  steps(watched, makeReactions(links, watched), 20);
+  steps(watched, makeReactions(links, watched, { switchers: switchersOf(board) }), 20);
   assert.equal(told(watched), told(alone), 'the same to the last beat');
-  // Hammering on the keys, Enter and links all at once.
+  // Hammering on the keys, Enter and links all at once, with the mouse never still.
   const run = (busy) => {
     const traffic = makeTraffic(links, { target: 30 });
-    const reactions = makeReactions(links, traffic);
+    const reactions = makeReactions(links, traffic, { switchers: switchersOf(board) });
     let [own, count, peak] = [0, 0, 0];
     const used = new Set();
     steps(traffic, reactions, 60, () => {
-      if (busy) for (const kind of ['key', 'key', 'command', 'page']) reactions.visit(kind);
+      if (busy) for (const kind of ['move', 'key', 'key', 'command', 'page', 'scroll']) reactions.visit(kind);
       const guests = guestsOf(traffic).length;
       own += traffic.pulses.length - guests;
       count += 1;
       peak = Math.max(peak, guests);
       for (const { transfer } of traffic.pulses) if (!transfer.guest) used.add(transfer.link);
       const going = (kind) => reactions.words.filter((word) => word.kind === kind).length;
-      assert.ok(going('command') <= 2 && going('page') + going('answer') <= 1 && going('picture') <= 1 && going('key') <= 10, `few words at once (${going('key')} keys)`);
+      assert.ok(going('command') <= 2 && going('page') + going('answer') <= 1 && going('picture') <= 1 && going('key') + going('move') <= 11, `few words at once (${going('key')} keys)`);
+      assert.ok(going('look') + going('found') <= 1 && going('order') <= 1 && going('save') <= 1, 'and what comes of them one at a time');
       const ways = new Map();
       for (const { trace, inward } of traffic.pulses) {
         assert.ok(!ways.has(trace) || ways.get(trace) === inward, 'one direction per wire');
@@ -2726,13 +2746,73 @@ test('a board with nobody there is not changed at all, and a busy visitor never 
   assert.equal(busy.traffic.snapshot().t.flatMap((entry) => entry[5]).length, busy.traffic.pulses.length - guestsOf(busy.traffic).length);
 });
 
+test('a command switches one relay, and a failed one sounds the buzzer, with every quiet line still getting its turn', () => {
+  const board = fullControls[0];
+  const quiet = quietOf(board);
+  const [mcu] = switchersOf(board);
+  const buzzer = typed(board, 'buzzer')[0];
+  const codes = makeCodes(board.chips);
+  const beeper = makeBeeper(board.chips, codes);
+  const ambient = makeAmbient(quiet, { cap: 110 });
+  assert.ok(mcu && buzzer, 'both there');
+  const run = (seconds, each = () => {}) => {
+    for (let t = 0; t < seconds; t += 1 / 30) {
+      each(t);
+      for (const { part } of ambient.tick(1 / 30)) beeper.poke(part);
+      beeper.tick(1 / 30);
+    }
+  };
+  run(4);
+  // One relay changes over, and only one is told to.
+  const before = ambient.relays.map((relay) => relay.asked);
+  const soon = ambient.relays.map((relay) => relay.at);
+  ambient.order(mcu);
+  assert.equal(ambient.relays.filter((relay, i) => relay.at !== soon[i]).length, 1, 'one of them, at once');
+  const told = ambient.relays.findIndex((relay, i) => relay.at !== soon[i]);
+  run(1);
+  assert.notEqual(ambient.relays[told].asked, before[told], 'it is on its way');
+  ambient.order(board.chips.find((part) => part.hero)); // no relays of its own: nothing happens
+  // The buzzer: once for each time, soon, and never on its own.
+  assert.equal(beeper.rings().length, 0);
+  assert.ok(ambient.call(buzzer));
+  beeper.call();
+  let beeps = 0;
+  let was = false;
+  let first = 0;
+  run(30, (t) => {
+    const now = beeper.rings().length > 0;
+    if (now && !was) {
+      beeps += 1;
+      first = first || t;
+    }
+    was = now;
+  });
+  assert.equal(beeps, 1, 'one beep');
+  assert.ok(first < 6, `soon after (${first.toFixed(1)} s)`);
+  // Typing nonsense without end: the chip's other lines go on lighting as they did.
+  const lit = new Set();
+  run(40, (t) => {
+    if (Math.round(t * 30) % 20 === 0) {
+      ambient.order(mcu);
+      if (ambient.call(buzzer)) beeper.call();
+    }
+    assert.ok(ambient.pulses.filter((pulse) => !pulse.feed && !pulse.power).length <= 110, 'within the cap');
+    for (const { trace } of ambient.pulses) lit.add(trace);
+  });
+  const dark = quiet.filter((trace) => trace.chip === board.traces.find((t) => t.end === buzzer).chip && !lit.has(trace));
+  assert.equal(dark.length, 0, `${dark.length} of its lines never lit`);
+  // Out of view, or no buzzer at all: nothing to sound.
+  assert.equal(makeAmbient(quiet, { visible: () => false }).call(buzzer), false);
+  assert.equal(ambient.call(null), false);
+});
+
 test('no port in view, no reaction', () => {
   const links = linksOf(fullControls[0]);
   const hidden = makeTraffic(links, { target: 0 });
   const phone = linksOf(boards.find(({ cols }) => cols === 38));
   const small = makeTraffic(phone, { target: 0 });
   for (const [traffic, reactions] of [[hidden, makeReactions(links, hidden, { visible: () => false })], [small, makeReactions(phone, small)]]) {
-    for (const kind of ['key', 'command', 'page']) reactions.visit(kind);
+    for (const kind of ['key', 'move', 'scroll', 'command', 'page']) reactions.visit(kind);
     steps(traffic, reactions, 2);
     assert.equal(traffic.pulses.length, 0);
     assert.equal(reactions.words.length, 0);
@@ -2757,12 +2837,12 @@ test('the board stops listening to the visitor when it stops, and never listens 
   try {
     for (let i = 0; i < 3; i += 1) {
       const background = startCircuit();
-      for (const type of ['keydown', 'pointerdown', 'rwa:page']) assert.equal(live.filter((entry) => entry === `document ${type}`).length, 1, `listens for ${type} once`);
+      for (const type of ['keydown', 'pointerdown', 'pointermove', 'scroll', 'rwa:page', 'rwa:bell']) assert.equal(live.filter((entry) => entry === `document ${type}`).length, 1, `listens for ${type} once`);
       background.stop();
       assert.deepEqual(live, [], 'and leaves nothing behind');
     }
     const still = startCircuit({ still: true });
-    assert.ok(!live.some((entry) => /keydown|pointerdown|rwa:page/.test(entry)), 'not under reduced motion');
+    assert.ok(!live.some((entry) => /keydown|pointer|scroll|rwa:/.test(entry)), 'not under reduced motion');
     still.stop();
   } finally {
     [globalThis.window, globalThis.document] = kept;
