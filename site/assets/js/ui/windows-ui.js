@@ -25,6 +25,7 @@
 
 import { el } from '../utils/dom.js';
 import { VM_WINDOW } from '../core/constants.js';
+import { macOf } from '../features/netconfig.js';
 
 // Keeps a floating window inside a desk of deskW x deskH (pure; tested in Node).
 export function clampVm(state, deskW, deskH) {
@@ -205,8 +206,13 @@ export function createVmWindow({ guest, desk, saved = null, content = null, resu
     // In front: on top and focused. Behind: still running, just lower in the stack.
     setFront(front) {
       frame.classList.toggle('is-front', front);
-      // The console's input takes the keyboard when there is one.
-      if (front && !frame.hidden && !frame.contains(document.activeElement)) (frame.querySelector('.vm-input') || frame).focus({ preventScroll: true });
+      // The console's input takes the keyboard when there is one to see. While the BIOS is up
+      // it is hidden and can't: the window itself does, so the BIOS keys reach this VM and not
+      // the console "vm start" was typed in.
+      if (front && !frame.hidden && !frame.contains(document.activeElement)) {
+        const input = frame.querySelector('.vm-input');
+        (input && input.offsetParent ? input : frame).focus({ preventScroll: true });
+      }
     },
     minimized: () => frame.hidden,
     // Minimizes it: hidden, so nothing inside it runs, until shown again.
@@ -231,23 +237,42 @@ export function createVmWindow({ guest, desk, saved = null, content = null, resu
 // a real hypervisor's virtual BIOS (our own wafflesOS branding, no real product's). It
 // lists the virtual hardware from the VM's data, counts its memory up, finds its disk and
 // network card, then boots from the disk and calls onDone(). Fictional values only: the
-// MAC is a locally administered 52-54-00 address and the network is the lab plan's.
-// Reduced motion shows it complete for a moment instead. destroy() clears its timers.
+// MAC is the one the guest's own ipconfig or ip shows (features/netconfig.js) and the
+// network is the lab plan's. Reduced motion shows it complete for a moment instead, long
+// enough to press one of its keys. destroy() clears its timers and its key listener.
+//
+// The keys it names work (owner request, December 26, 2026): F2 opens Setup, F12 tries a
+// network boot and Esc opens the boot menu, by key or by a click on the key's name. Each
+// screen ends in the normal boot from the hard disk, so none of them can strand a visitor.
+// Setup only shows things: a supervisor password is set, there is nowhere to type one and
+// nothing hints at one (what a clue here could lead to is the owner's to decide).
+// dhcpServer() gives the address of the lab's DHCP server while it is running, or null:
+// what a network boot finds depends on it, as on a real network.
 const FIRMWARE_SPECS = Object.freeze({
   winbows: { memory: 4096, disk: 64, cores: 2 },
   parrot: { memory: 4096, disk: 40, cores: 2 },
   ubuntu: { memory: 4096, disk: 25, cores: 2 },
 });
 
-export function createFirmware({ vm, reducedMotion = false, onDone = () => {} }) {
+export function createFirmware({ vm, reducedMotion = false, dhcpServer = () => null, onDone = () => {} }) {
   const spec = Object.hasOwn(FIRMWARE_SPECS, vm.image) ? FIRMWARE_SPECS[vm.image] : FIRMWARE_SPECS.ubuntu;
-  const lastOctet = Number(String(vm.ip).split('.').pop()) || 0;
-  // Written with dashes: the address checker reads colon-separated hex as IPv6.
-  const mac = `52-54-00-3A-7F-${lastOctet.toString(16).toUpperCase().padStart(2, '0')}`;
+  const mac = macOf(vm, '-').toUpperCase();
   const timers = [];
   const later = (fn, ms) => timers.push(window.setTimeout(fn, ms));
   const memory = el('span', { text: '0K' });
   const row = (text, tone = '') => el('p', { className: `bios-line${tone ? ` bios-${tone}` : ''}`, text });
+  // A key the POST names, which can be clicked or tapped as well as pressed.
+  const keyName = (text, key, label) => {
+    const button = el('button', { className: 'bios-key', text, attrs: { 'aria-label': label } });
+    button.addEventListener('click', () => ask(key));
+    return button;
+  };
+  const prompt = el('p', { className: 'bios-line bios-prompt' }, [
+    'Press ', keyName('F2', 'F2', 'F2, enter Setup'), ' to enter Setup, ',
+    keyName('F12', 'F12', 'F12, network boot'), ' for Network Boot, ',
+    keyName('ESC', 'Escape', 'Escape, boot menu'), ' for Boot Menu',
+  ]);
+  const bootLine = row('Booting from Hard Disk...', 'boot');
   const lines = [
     el('p', { className: 'bios-line bios-title' }, [
       el('span', { className: 'bios-brand', text: 'wafflesOS' }),
@@ -263,11 +288,20 @@ export function createFirmware({ vm, reducedMotion = false, onDone = () => {} })
     row('  SATA Port 1: CD-ROM (no media)', 'dim'),
     row(`Network: virtio-net  MAC ${mac}  lab.example`),
     row(''),
-    row('Press F2 to enter Setup, F12 for Network Boot, ESC for Boot Menu', 'prompt'),
-    row('Booting from Hard Disk...', 'boot'),
+    prompt,
+    bootLine,
   ];
   const node = el('div', { className: 'bios', attrs: { role: 'status', 'aria-label': `${vm.id} firmware` } }, lines);
   const target = spec.memory * 1024;
+
+  // Brings a line up. In a window too small for the whole POST (a second VM on a phone) the
+  // text moves up to make room, as a full screen of it does, so the keys can be read and
+  // tapped. Whatever opens over the POST puts it back to the top, and it stays there.
+  const reveal = (line) => {
+    line.classList.add('is-shown');
+    const past = line.offsetTop + line.offsetHeight + 8 - node.clientHeight;
+    if (!screen && !ironOpen && past > node.scrollTop) node.scrollTop = past;
+  };
 
   // ---------- Easter egg: the Konami code (owner request, October 11, 2026) ----------
   // Up Up Down Down Left Right Left Right B A while the POST is on screen opens "Waffle
@@ -281,13 +315,21 @@ export function createFirmware({ vm, reducedMotion = false, onDone = () => {} })
   let held = false; // the POST is waiting for the sequence, or the egg is open
   let ironOpen = false;
   let finished = false;
+  let asked = false; // one of the keys was pressed: its screen ends the POST, not the clock
+  // Before a button in here goes: the keyboard moves to the window, not to nowhere.
+  const keepFocus = () => {
+    const frame = node.closest('.vm-window');
+    if (frame && node.contains(document.activeElement)) frame.focus({ preventScroll: true });
+  };
   const done = () => {
     if (finished) return;
     finished = true;
+    keepFocus();
     onDone();
   };
   // The end of the POST: waits while a sequence is under way or the egg is open.
   const tryDone = () => {
+    if (asked) return;
     if (ironOpen || (held && Date.now() - lastKey < 2000)) {
       later(tryDone, 250);
       return;
@@ -315,15 +357,190 @@ export function createFirmware({ vm, reducedMotion = false, onDone = () => {} })
       screen.remove();
     };
     leave.addEventListener('click', close);
+    node.scrollTop = 0;
     node.appendChild(screen);
     leave.focus({ preventScroll: true });
     closeIron = close;
   }
   let closeIron = () => {};
+
+  // ---------- F2, F12 and Esc ----------
+  let screen = null; // what is over the POST now, and what it does with a key
+  const closeScreen = () => {
+    if (!screen) return;
+    keepFocus();
+    screen.content.remove();
+    screen = null;
+  };
+  const show = (content, onScreenKey, first = null) => {
+    closeScreen();
+    screen = { content, onScreenKey };
+    node.scrollTop = 0;
+    node.appendChild(content);
+    if (first) first.focus({ preventScroll: true });
+  };
+  // Every way on ends here: whatever is open closes and the VM starts from its disk.
+  const bootDisk = () => {
+    closeScreen();
+    reveal(bootLine);
+    later(done, reducedMotion ? 300 : 800);
+  };
+
+  // Setup: a page for each tab, to look at only. Left and Right change the page.
+  const PAGES = [
+    ['Main', [
+      ['BIOS Version', '4.2.1'], ['Machine', vm.id], ['Role', vm.role], ['Processor', `${spec.cores} x 2.40 GHz`],
+      ['Memory', `${spec.memory} MB`], ['SATA Port 0', `${vm.id}.img, ${spec.disk} GB`], ['SATA Port 1', 'CD-ROM, no media'],
+    ]],
+    ['Advanced', [
+      ['Network Card', 'virtio-net'], ['MAC Address', mac], ['Network Boot ROM', 'Enabled'], ['Quick Boot', 'Disabled'],
+      ['Waffle Iron Mode', 'Hidden'],
+    ]],
+    ['Security', [
+      ['Supervisor Password', 'Set'], ['User Password', 'Not set'], ['Your Access', 'View only'], ['Password on Boot', 'Disabled'],
+      ['Boot Menu Key', 'Enabled'],
+    ]],
+    ['Boot', [['1st Boot Device', 'Hard Disk'], ['2nd Boot Device', 'CD-ROM'], ['3rd Boot Device', 'Network']]],
+    ['Exit', [['Exit, Saving Changes', 'Supervisor only'], ['Load Defaults', 'Supervisor only'], ['Exit, No Changes', 'Esc']]],
+  ];
+  function openSetup() {
+    let page = 0;
+    const panel = el('div', { className: 'setup-page', attrs: { role: 'tabpanel' } });
+    const tabs = PAGES.map(([name], i) => {
+      const tab = el('button', { className: 'setup-tab', text: name, attrs: { role: 'tab' } });
+      tab.addEventListener('click', () => turnTo(i));
+      return tab;
+    });
+    function turnTo(next) {
+      page = (next + PAGES.length) % PAGES.length;
+      tabs.forEach((tab, i) => {
+        tab.setAttribute('aria-selected', i === page ? 'true' : 'false');
+        tab.tabIndex = i === page ? 0 : -1; // one Tab stop, as tabs have
+      });
+      const [name, rows] = PAGES[page];
+      panel.setAttribute('aria-label', name);
+      panel.replaceChildren(...rows.map(([label, value]) => el('p', { className: 'iron-row' }, [
+        el('span', { text: label.padEnd(26, '.') }), el('span', { className: 'iron-value', text: `[${value}]` }),
+      ])));
+      tabs[page].focus({ preventScroll: true });
+    }
+    const leave = el('button', { className: 'iron-button', text: 'Exit (Esc)' });
+    leave.addEventListener('click', bootDisk);
+    show(el('div', { className: 'iron setup', attrs: { role: 'dialog', 'aria-label': 'BIOS Setup' } }, [
+      el('p', { className: 'iron-title', text: 'wafflesOS Setup Utility (simulated)' }),
+      el('div', { className: 'iron-tabs', attrs: { role: 'tablist', 'aria-label': 'Setup pages' } }, tabs),
+      panel,
+      el('p', { className: 'iron-warn', text: 'A supervisor password is set. You can look, but not change anything.' }),
+      el('p', { text: 'Left and Right change the page.' }),
+      leave,
+    ]), (key) => {
+      if (key === 'Escape') bootDisk();
+      else if (key === 'ArrowLeft') turnTo(page - 1);
+      else if (key === 'ArrowRight') turnTo(page + 1);
+      else return false;
+      return true;
+    });
+    turnTo(0);
+  }
+
+  // The boot menu: Up and Down move, Enter (the button's own) starts, Esc boots as usual.
+  function openBootMenu() {
+    const items = [
+      [`Hard Disk: ${vm.id}.img`, bootDisk],
+      ['CD-ROM: no media', () => {
+        closeScreen();
+        prompt.textContent = 'No bootable media in the CD-ROM drive.';
+        reveal(prompt);
+        later(bootDisk, 1400);
+      }],
+      ['Network: virtio-net', networkBoot],
+      ['Enter Setup', openSetup],
+    ].map(([text, choose]) => {
+      const item = el('button', { className: 'boot-item', text });
+      item.addEventListener('click', choose);
+      return item;
+    });
+    let at = 0;
+    const move = (by) => {
+      at = (Math.max(0, items.indexOf(document.activeElement)) + by + items.length) % items.length;
+      items[at].focus({ preventScroll: true });
+    };
+    show(el('div', { className: 'boot-menu', attrs: { role: 'dialog', 'aria-label': 'Boot Menu' } }, [
+      el('p', { className: 'iron-title', text: 'Boot Menu' }),
+      ...items,
+      el('p', { className: 'boot-help', text: 'Up/Down: choose  Enter: start  Esc: boot normally' }),
+    ]), (key) => {
+      if (key === 'Escape') bootDisk();
+      else if (key === 'ArrowUp') move(-1);
+      else if (key === 'ArrowDown') move(1);
+      else return false;
+      return true;
+    }, items[0]);
+  }
+
+  // A network boot (PXE): the card asks for an address, and for a file to start from. The
+  // codes are the real ones: E51, nobody answered (router01, the lab's DHCP server, is
+  // off); E53, it answered but has nothing to boot. Either way the disk is next.
+  function networkBoot() {
+    const server = dhcpServer();
+    const rows = [
+      [0, row('wafflesOS Boot Agent 4.2.1 (simulated)', 'dim')],
+      [150, row(`CLIENT MAC ADDR: ${mac}`)],
+      [400, row('DHCP....')],
+      ...(server
+        ? [[1500, row(`CLIENT IP: ${vm.ip}  DHCP SERVER: ${server}`)], [2100, row('PXE-E53: No boot filename received', 'prompt')]]
+        : [[2100, row('PXE-E51: No DHCP or proxyDHCP offers were received.', 'prompt')]]),
+      [2500, row('PXE-M0F: Exiting PXE ROM.')],
+    ];
+    const content = el('div', { className: 'pxe', attrs: { role: 'group', 'aria-label': 'Network boot' } }, rows.map(([, line]) => line));
+    // Esc cancels it, once.
+    show(content, (key) => {
+      if (key !== 'Escape') return false;
+      bootDisk();
+      return true;
+    });
+    for (const [at, line] of rows) {
+      if (reducedMotion) line.classList.add('is-shown');
+      else later(() => line.classList.add('is-shown'), at);
+    }
+    later(() => {
+      if (screen && screen.content === content) bootDisk();
+    }, reducedMotion ? 2500 : 3900);
+  }
+
+  const KEYS = { F2: ['Entering Setup...', openSetup], F12: ['Starting network boot...', networkBoot], Escape: ['Entering Boot Menu...', openBootMenu] };
+  // A key was pressed (or its name clicked): the POST says so, then its screen opens.
+  function ask(key) {
+    if (asked || ironOpen || finished) return;
+    asked = true;
+    const [says, open] = KEYS[key];
+    keepFocus();
+    prompt.replaceChildren(says);
+    reveal(prompt);
+    bootLine.classList.remove('is-shown');
+    later(() => {
+      finish();
+      open();
+    }, reducedMotion ? 0 : 700);
+  }
+
   const onKey = (event) => {
-    if (finished || !node.isConnected) return;
+    if (finished || !node.isConnected || event.defaultPrevented) return;
     const frame = node.closest('.vm-window');
     if (frame && !frame.classList.contains('is-front')) return;
+    if (asked) {
+      if (screen && screen.onScreenKey(event.key)) event.preventDefault();
+      return;
+    }
+    // F12 is the browser's too: it is only taken here, while this screen asks for it.
+    // Never from a console the visitor is typing in, and never with Ctrl, Alt or Cmd.
+    if (Object.hasOwn(KEYS, event.key) && !ironOpen) {
+      const typing = event.target && event.target.tagName === 'INPUT';
+      if (typing || event.ctrlKey || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      ask(event.key);
+      return;
+    }
     if (ironOpen) {
       if (event.key === 'Enter' || event.key === 'Escape') {
         event.preventDefault();
@@ -348,16 +565,18 @@ export function createFirmware({ vm, reducedMotion = false, onDone = () => {} })
     }
   };
   document.addEventListener('keydown', onKey);
-  const finish = () => {
+  function finish() {
     memory.textContent = `${target}K OK`;
-    for (const line of lines) line.classList.add('is-shown');
-  };
+    for (const line of lines) if (line !== bootLine || !asked) reveal(line);
+  }
   if (reducedMotion) {
     finish();
-    later(tryDone, 900);
+    later(tryDone, 2000);
   } else {
     // Lines come up in order; the memory test counts while its line is up.
-    lines.forEach((line, i) => later(() => line.classList.add('is-shown'), i < 12 ? 120 + i * 110 : 2700));
+    lines.forEach((line, i) => later(() => {
+      if (line !== bootLine || !asked) reveal(line);
+    }, i < 12 ? 120 + i * 110 : 2700));
     const steps = 14;
     for (let i = 1; i <= steps; i += 1) later(() => { memory.textContent = `${Math.round((target * i) / steps)}K`; }, 560 + i * 55);
     later(() => { memory.textContent = `${target}K OK`; }, 560 + (steps + 1) * 55);
