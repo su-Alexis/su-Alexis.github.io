@@ -57,7 +57,7 @@ import {
   REGULATOR_COILS, RAILS, REGULATOR_PITCH, REGULATOR_LONG, TWO_COLUMNS, FOLD_LEAST, LANE_FOLD,
   MEMORY_HOSTS, SERIES_SHARE, BEADS, PLATE, PLATE_AT, PLATE_MARGIN, PORTS, PORT_WIDTH, PORTS_REST,
   PAIR_PITCH, SLOTS, SLOT_DEEP, SLOT_KEY, CARD_DEEP, SUPPLY_CONTACTS, VRAM, DRIVE_ROOM, SLOT_HOSTS,
-  CARDS, FULL_DRIVES, DRIVE, RIBBONS, MAIN_PINS, MAIN_RAILS, FAN_NAMES, CARD_FANS, COAX_NAMES, AUDIO,
+  CARDS, FULL_DRIVES, DRIVES, DRIVE, RIBBONS, MAIN_PINS, MAIN_RAILS, FAN_NAMES, CARD_FANS, COAX_NAMES, AUDIO,
   AUDIO_CAPS, RELAY, RELAY_POLES, RELAY_CHIP, ADDRESS,
 } from './circuit-parts.js';
 
@@ -2968,17 +2968,22 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
       return;
     }
     expansion(kind === 'laptop' || (kind === 'control' && !roomy) ? [['M.2']] : [...pairs, ['M.2'], ...(roomy ? [['PCIE X4']] : []), ['PCIE X1']], portsOnTop);
-    // A 4K screen has room for a second drive, full-sized like the first, on a chip of its own
-    // and with a slot beside it of a size the board has no slot of yet (owner request,
-    // December 27, 2026: the board could be filled out better there). As on a real board they
-    // are numbered from the one nearest the processor.
-    if (room < FULL_DRIVES || parts.filter((part) => part.type === 'm2').length !== 1) return;
-    const others = shuffle(['PCIE X16', 'PCIE X4', 'PCIE X1'].filter((name) => !parts.some((part) => part.label === name)));
-    expansion([...others.map((name) => [name, 'M.2']), ['M.2']], portsOnTop);
-    const drives = parts.filter((part) => part.type === 'm2');
-    if (drives.length < 2) return;
+  };
+  // The drives past the first (DRIVES), each on a chip of its own: on a 4K screen with a card
+  // slot beside it of a size the board has no slot of yet, where there is room (owner request,
+  // December 27, 2026: the board could be filled out better there), and on its own elsewhere.
+  // As on a real board they are numbered from the one nearest the processor.
+  const moreDrives = () => {
+    if (kind === 'router' || kind === 'laptop' || set.card || phone) return;
+    const [, most] = DRIVES.find(([least]) => room >= least) || [0, 1];
+    const drives = () => parts.filter((part) => part.type === 'm2');
+    while (drives().length < most) {
+      const others = room >= FULL_DRIVES ? shuffle(['PCIE X16', 'PCIE X4', 'PCIE X1'].filter((name) => !parts.some((part) => part.label === name))) : [];
+      if (!expansion([...others.map((name) => [name, 'M.2']), ['M.2']], portsOnTop)) break;
+    }
+    if (drives().length < 2) return;
     const near = (part) => (cpu ? Math.hypot(centre(part)[0] - centre(cpu)[0], centre(part)[1] - centre(cpu)[1]) : 0);
-    drives.sort((a, b) => near(a) - near(b)).forEach((slot, i) => { slot.label = `M.2_${i + 1}`; });
+    drives().sort((a, b) => near(a) - near(b)).forEach((slot, i) => { slot.label = `M.2_${i + 1}`; });
   };
   const radio = kind === 'router' || kind === 'laptop' ? () => radioGroup(kind === 'router') : null;
   // What makes it the kind of board it is (KINDS). On a smaller one a radio comes before
@@ -3033,6 +3038,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     const y0 = vertical ? randInt(4, down - span - 4) : (edge === 0 ? 3 : down - 3 - deep);
     if (place(makeHeader(x0, y0, count, vertical, { rows: pinRows, key: count <= 10 ? randInt(0, count - 1) : -1 }), 2)) made += 1;
   }
+  moreDrives();
   // Then the rest of the named chips, so that none is left out (EVERY).
   if (kind === 'control' && roomy) {
     for (const [names, sizes] of [[bigNames, [9, 8, 7]], [smallNames, [6, 5, 4]], [blockNames, [6, 5, 4]]]) {
@@ -3224,7 +3230,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   const missing = needs.filter((what) => !parts.some((part) => [part.label, part.type, part.kind].includes(what) || part[what]))
     .reduce((sum, what) => sum + (what === 'reg' ? NO_REGULATOR : 1), 0)
     + (kind === 'control' && roomy && parts.filter((part) => part.type === 'reg').length < (small ? 2 : 3) ? 1 : 0) + (hidden ? 1 : 0)
-    + (kind === 'control' && room >= FULL_DRIVES && parts.filter((part) => part.type === 'm2').length < 2 ? 1 : 0); // (both of a 4K screen's drives)
+    + (kind === 'control' && room >= FULL_DRIVES && parts.filter((part) => part.type === 'm2').length < DRIVES[0][1] ? 1 : 0); // (all of a 4K screen's drives)
   yield {
     missing,
     hero: Boolean(cpu && cpu.hero),
