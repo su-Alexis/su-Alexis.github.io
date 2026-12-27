@@ -101,7 +101,7 @@ test('drizzle keeps to the rules: dc01 on, one round, the query only with a foun
   for (const line of texts(world.run('parrot01', 'drizzle report')).split('\n').filter((text) => /password(?!-spray)/i.test(text))) assert.match(line, /not shown/);
 });
 
-test('the whole ticket: Act 1, then Act 2 on dc01 with drizzle\'s own replay, and cam01 unlocks', () => {
+test('the whole ticket: Act 1, then Act 2 on dc01 with drizzle\'s own replay, and cam01 unlocks', async () => {
   const world = lab();
   playAct1(world);
   world.run('dc01', 'Get-WinEvent -LogName Security -FilterXPath "*[System[EventID=4771]]"');
@@ -117,7 +117,11 @@ test('the whole ticket: Act 1, then Act 2 on dc01 with drizzle\'s own replay, an
   assert.equal(world.has('replay-seen'), false);
   world.run('dc01', 'Set-ADAccountPassword -Identity svc-backup -Reset');
   world.run('dc01', 'Set-ADUser -Identity svc-backup -PasswordNeverExpires $false');
-  world.run('dc01', 'Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10');
+  // The Default Domain Policy edited in the Group Policy editor (its events, as layers/
+  // layer2.js reports them), then applied.
+  const { gpoEdit } = await import('../site/assets/js/features/ad-tools.js');
+  world.feed({ seat: 'dc01', type: 'app', value: 'gpme', effects: [...gpoEdit('MinimumPasswordLength=14'), ...gpoEdit('LockoutBadCount=10')] });
+  world.run('dc01', 'gpupdate /force');
   for (const id of ['preserve', 'contain', 'policy']) assert.ok(world.has(id), id);
   const replay = world.run('parrot01', 'drizzle spray dc01.corp.example');
   assert.match(texts(replay), /0 valid accounts/);

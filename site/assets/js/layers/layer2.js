@@ -44,6 +44,7 @@ import { observe, objectiveSeat, rewardKeys } from '../features/mission-engine.j
 import { missionFlags, addMissionFlags, unlockGuests, scenarioFlags, addEvidence, setFixture, progressChanged } from '../ui/lab-progress.js';
 import { stateOf as scenarioStateOf } from '../features/scenario.js';
 import { clickEvent, CLICK_DELAY_MS } from '../features/hookline.js';
+import { gpoEdit } from '../features/ad-tools.js';
 
 let stage = null; // the lab page's stage element, once mounted
 let desk = null; // where the VM windows live
@@ -70,6 +71,13 @@ const isOpen = (vm) => !VM_ENCRYPTION || !vm.unlock || unlocked().includes(vm.id
 // engine says which objectives it meets; the flags are kept (ui/lab-progress.js), a
 // finished mission's reward is given, and the VM's desktop shows a notification.
 function reportMission(vmId, type, value) {
+  // A Group Policy edit (ui/guest-gpme.js on dc01, Spray and pray): a validated setting
+  // becomes a change to the GPO's fixtures, reported as the editor's own result.
+  if (type === 'gpo') {
+    const effects = vmId === 'dc01' ? gpoEdit(value) : null;
+    if (effects) reportResult({ seat: vmId, type: 'app', value: 'gpme', effects });
+    return;
+  }
   reportResult({ seat: vmId, type, value });
 }
 // Whether a file exists on a running VM (a report waits on its findings file).

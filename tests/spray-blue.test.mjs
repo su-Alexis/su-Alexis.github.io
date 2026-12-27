@@ -66,20 +66,27 @@ function preserve(world) {
   world.run('mkdir evidence');
   world.run('wevtutil epl Security C:\\Users\\Administrator\\evidence\\security.evtx');
 }
-function fix(world) {
+// The Group Policy editor's edits, as layers/layer2.js reports them (features/ad-tools.js gpoEdit).
+const gpo = async (world, setting) => {
+  const { gpoEdit } = await import('../site/assets/js/features/ad-tools.js');
+  world.feed({ seat: 'dc01', type: 'app', value: 'gpme', effects: gpoEdit(setting) });
+};
+async function fix(world) {
   world.run('Set-ADAccountPassword -Identity svc-backup -Reset');
   world.run('Set-ADUser -Identity svc-backup -PasswordNeverExpires $false');
-  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10');
+  await gpo(world, 'MinimumPasswordLength=14');
+  await gpo(world, 'LockoutBadCount=10');
+  world.run('gpupdate /force');
 }
 
-test('Act 2 end to end on dc01: investigate, export, fix, replay, close, and cam01 unlocks', () => {
+test('Act 2 end to end on dc01: investigate, export, fix, replay, close, and cam01 unlocks', async () => {
   const world = lab();
   assert.equal(missionView(world.state.flags, SPRAY).acts[1].open, true);
   investigate(world);
   for (const id of ['failures', 'success', 'account']) assert.ok(world.has(id), id);
   preserve(world);
   assert.ok(world.has('preserve'), 'preserve');
-  fix(world);
+  await fix(world);
   assert.ok(world.has('contain') && world.has('policy'));
   world.feed(replay());
   assert.ok(world.has('replay-seen'));
@@ -100,16 +107,16 @@ test('the answers come from the trail: the source address and the account that g
   assert.ok(!world.view('failures')[1].answer.includes('198.51.100.20'));
 });
 
-test('fixing first never blocks the export, and a replay before the reset does not count', () => {
+test('fixing first never blocks the export, and a replay before the reset does not count', async () => {
   const world = lab();
   world.feed(replay(false));
   assert.equal(world.has('replay-seen'), false);
-  fix(world);
+  await fix(world);
   preserve(world);
   assert.ok(world.has('preserve'));
 });
 
-test('a block on parrot01 is optional, joins the answers, and can be lifted for the replay', () => {
+test('a block on parrot01 is optional, joins the answers, and can be lifted for the replay', async () => {
   const world = lab();
   world.run('New-NetFirewallRule -DisplayName blockspray -RemoteAddress 198.51.100.10 -Action Block');
   assert.ok(blocked('dc01', 'parrot01', world.state.scenario));
@@ -118,22 +125,30 @@ test('a block on parrot01 is optional, joins the answers, and can be lifted for 
   world.run('netsh advfirewall firewall add rule name=spray dir=in action=block remoteip=198.51.100.10');
   investigate(world);
   preserve(world);
-  fix(world);
+  await fix(world);
   world.feed(replay());
   assert.ok(world.view('replay')[2].answer.includes('blocked'), 'the block is one of the things done');
 });
 
-test('the ticket closes only while the fixes hold', () => {
+test('the ticket closes only while the fixes hold, and a policy set only on the domain object does not count', async () => {
   const world = lab();
   investigate(world);
   preserve(world);
-  fix(world);
-  // Undo the lockout after its step ticked: the step stays ticked, the ticket stays open.
+  await fix(world);
+  // Undo the lockout on the domain object after its step ticked: the step stays ticked,
+  // the ticket stays open, and the next gpupdate puts the GPO's value back.
   world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -LockoutThreshold 0');
   assert.ok(world.has('policy'));
   world.feed(replay());
   world.answer('replay');
   assert.equal(world.has('done'), false);
-  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -LockoutThreshold 10');
+  world.run('gpupdate /force');
   assert.ok(world.has('done'));
+});
+
+test('setting the policy only on the domain object does not tick the step', () => {
+  const world = lab();
+  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10');
+  world.run('net accounts /minpwlen:14 /lockoutthreshold:10 /domain');
+  assert.equal(world.has('policy'), false, 'the GPO still says 7 and 0');
 });

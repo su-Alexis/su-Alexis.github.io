@@ -168,7 +168,9 @@ const isWinbows = (seatId) => {
 // Winbows seats ignore case in commands and paths, as PowerShell does (its file tree keys
 // paths in lowercase); Linux seats compare exactly, as bash does.
 const sameValue = (seatId, a, b) => (isWinbows(seatId) ? a.toLowerCase() === b.toLowerCase() : a === b);
-const stateMatches = (wanted, state) => Object.entries(wanted || {}).every(([key, value]) => own(state, key) === value);
+// A wanted state is one state, or a list of them (any one holds: Spray and pray's "10 or
+// fewer" lockout threshold).
+const stateMatches = (wanted, state) => Object.entries(wanted || {}).every(([key, value]) => (Array.isArray(value) ? value.includes(own(state, key)) : own(state, key) === value));
 
 // Whether a result meets an objective. The seat must be the mission's; then the
 // objective's `when` decides:

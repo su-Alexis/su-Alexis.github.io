@@ -17,8 +17,15 @@
 const RED_HOME = 'home/operator';
 // The client's in-scope accounts, as the rules of engagement list them.
 const IN_SCOPE = Object.freeze(['analyst', 'mchen', 'ldavis', 'jokafor', 'rsilva', 'pnovak', 'tahmed', 'kberg', 'svc-backup']);
+// The domain password policy's exact values, as fixture states 'v<n>' (the first state is a
+// fresh domain's: 7 characters, no lockout). The GPO's and the domain object's are kept
+// apart: editing the Default Domain Policy changes the GPO; gpupdate /force writes it onto
+// the domain object (features/ad-tools.js).
+const values = (first, max) => Object.freeze(Object.fromEntries([first, ...Array.from({ length: max + 1 }, (_, n) => n).filter((n) => n !== first)].map((n) => [`v${n}`, ''])));
+const LOCKOUT_OK = Object.freeze(Array.from({ length: 10 }, (_, n) => `v${n + 1}`));
+const POLICY = Object.freeze({ gpoMinLen: Object.freeze(['v14']), gpoLockThreshold: LOCKOUT_OK, minLen: Object.freeze(['v14']), lockThreshold: LOCKOUT_OK });
 // The finale: what must hold on dc01 for the ticket to close.
-const FIXED = Object.freeze({ dc01: Object.freeze({ svcPassword: 'reset', svcExpiry: 'expires', pwLength: 'long', lockout: 'on' }) });
+const FIXED = Object.freeze({ dc01: Object.freeze({ svcPassword: 'reset', svcExpiry: 'expires', ...POLICY }) });
 const q = (question) => Object.freeze(question);
 const opt = (value, label) => Object.freeze({ value, label });
 // dc01's domain accounts as answer choices (the lab-wide 'accounts' list is the VMs' users).
@@ -289,12 +296,14 @@ export const SPRAY_1 = Object.freeze({
     Object.freeze({
       id: 'policy',
       act: 'blue',
-      text: 'Raise the bar for every account: longer passwords and a lockout threshold.',
-      when: Object.freeze({ match: 'all', labStates: Object.freeze({ dc01: Object.freeze({ pwLength: 'long', lockout: 'on' }) }) }),
+      text: 'Raise the bar in the Default Domain Policy: longer passwords and a lockout threshold, applied.',
+      // Edited in the GPO and applied to the domain (gpupdate): a change made only on the
+      // domain object would be put back at the next refresh.
+      when: Object.freeze({ match: 'all', labStates: Object.freeze({ dc01: POLICY }) }),
       hints: Object.freeze([
         'A long minimum length makes seasonal guesses useless; a lockout threshold stops repeated guessing at one account.',
-        "On a domain controller the domain policy owns these settings (net accounts only shows them; a change there is undone by Group Policy). Get-ADDefaultDomainPasswordPolicy shows the policy and Set-ADDefaultDomainPasswordPolicy sets it: 14 or more characters, and 10 or fewer attempts.",
-        'In PowerShell: Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10',
+        "The domain's account policy lives in the Default Domain Policy. Set-ADDefaultDomainPasswordPolicy and net accounts only change the domain object, which the next Group Policy refresh puts back. Edit the GPO, then apply it.",
+        'Start menu > Group Policy Management: edit the Default Domain Policy, set Minimum password length to 14 and Account lockout threshold to 10 (or fewer). Then in PowerShell: gpupdate /force',
       ]),
     }),
     Object.freeze({
@@ -329,7 +338,7 @@ export const SPRAY_1 = Object.freeze({
             options: Object.freeze([
               opt('preserved', 'Exported the Security log before changing anything'),
               opt('reset', "Reset svc-backup's password and made it expire"),
-              opt('policy', 'Set the domain policy: 14-character passwords and a lockout threshold'),
+              opt('policy', 'Raised the Default Domain Policy to 14-character passwords and a lockout threshold, and applied it'),
               opt('replayed', 'Replayed the spray from parrot01 and saw it fail'),
               opt('disabled', 'Disabled every account in the domain'),
               opt('blocked', 'Blocked parrot01 at dc01\'s firewall'),
@@ -365,9 +374,11 @@ export const SPRAY_1 = Object.freeze({
       Object.freeze({ id: 'svcPassword', vm: 'dc01', states: Object.freeze({ weak: '', reset: '' }) }),
       // Whether svc-backup's password ever expires.
       Object.freeze({ id: 'svcExpiry', vm: 'dc01', states: Object.freeze({ never: '', expires: '' }) }),
-      // The domain password policy: minimum length, and the lockout threshold.
-      Object.freeze({ id: 'pwLength', vm: 'dc01', states: Object.freeze({ short: '', long: '' }) }),
-      Object.freeze({ id: 'lockout', vm: 'dc01', states: Object.freeze({ off: '', on: '' }) }),
+      // The domain password policy: the GPO's values (gpo*) and the domain object's.
+      Object.freeze({ id: 'gpoMinLen', vm: 'dc01', states: values(7, 14) }),
+      Object.freeze({ id: 'gpoLockThreshold', vm: 'dc01', states: values(0, 50) }),
+      Object.freeze({ id: 'minLen', vm: 'dc01', states: values(7, 14) }),
+      Object.freeze({ id: 'lockThreshold', vm: 'dc01', states: values(0, 50) }),
     ]),
     files: Object.freeze([
       Object.freeze({

@@ -56,21 +56,34 @@ test("Get-ADUser shows svc-backup's old, never-expiring password, and the fixes 
   assert.match(world.run('Get-ADUser -Filter *').text, /kberg/);
 });
 
-test('the domain policy is set with Set-ADDefaultDomainPasswordPolicy; net accounts shows it, and its changes do not last on a DC', () => {
+test('the policy lasts only in the GPO: the cmdlet and net accounts write the domain object, gpupdate puts the GPO back', async () => {
+  const { gpoEdit, gpoSettings } = await import('../site/assets/js/features/ad-tools.js');
   const world = dc();
+  const live = () => [stateOf('dc01', world.scenario).minLen, stateOf('dc01', world.scenario).lockThreshold];
   assert.match(world.run('net accounts').text, /Minimum password length:\s+7[\s\S]*Lockout threshold:\s+Never/);
-  // net accounts on a domain controller: Group Policy puts the values back, so nothing changes.
-  assert.match(world.run('net accounts /minpwlen:14 /lockoutthreshold:10 /domain').text, /Default Domain Policy puts these values back/);
-  assert.deepEqual([stateOf('dc01', world.scenario).pwLength, stateOf('dc01', world.scenario).lockout], ['short', 'off']);
+  // Both direct ways write the domain object...
   world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10');
   assert.match(world.run('Get-ADDefaultDomainPasswordPolicy').text, /LockoutThreshold\s+: 10[\s\S]*MinPasswordLength\s+: 14/);
+  assert.deepEqual(live(), ['v14', 'v10']);
+  world.run('net accounts /minpwlen:12 /domain');
+  assert.deepEqual(live(), ['v12', 'v10']);
+  // ...and the next Group Policy refresh puts the Default Domain Policy's values back.
+  assert.match(world.run('gpupdate /force').text, /Computer Policy update has completed successfully/);
+  assert.deepEqual(live(), ['v7', 'v0']);
+  // The lasting way: edit the GPO (the editor's events), then apply it.
+  for (const change of [...gpoEdit('MinimumPasswordLength=14'), ...gpoEdit('LockoutBadCount=10')]) world.scenario = withState(world.scenario, change.vm, change.fixture, change.value);
+  assert.deepEqual(gpoSettings(world.scenario).MinimumPasswordLength, 14);
+  assert.equal(gpoSettings(world.scenario).LockoutDuration, 30);
+  assert.deepEqual(live(), ['v7', 'v0'], 'nothing reaches the domain before gpupdate');
+  world.run('gpupdate /force');
+  assert.deepEqual(live(), ['v14', 'v10']);
   assert.match(world.run('net accounts /domain').text, /Minimum password length:\s+14[\s\S]*Lockout threshold:\s+10/);
-  assert.deepEqual([stateOf('dc01', world.scenario).pwLength, stateOf('dc01', world.scenario).lockout], ['long', 'on']);
-  // Too short or too loose does not count.
-  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 8 -LockoutThreshold 50');
-  assert.deepEqual([stateOf('dc01', world.scenario).pwLength, stateOf('dc01', world.scenario).lockout], ['short', 'off']);
+  // Out of range, or anything but the two settings, is refused.
+  assert.equal(gpoEdit('MinimumPasswordLength=15'), null);
+  assert.equal(gpoEdit('LockoutBadCount=999'), null);
+  assert.equal(gpoEdit('PasswordComplexity=0'), null);
+  assert.equal(world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 20').result.outcome, 'failed');
   assert.equal(world.run('net user hacker /add').result.outcome, 'failed');
-  assert.equal(world.run('Set-ADDefaultDomainPasswordPolicy -Identity other.example -MinPasswordLength 14').result.outcome, 'failed');
 });
 
 test('wevtutil exports the log as it is, so a copy holds every line', () => {

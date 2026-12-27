@@ -186,12 +186,53 @@ export function setADUser(g, args) {
   return { ...base, echo, lines: [], effects: [effect('svcExpiry', flag === '$false' ? 'expires' : 'never')] };
 }
 
-// The domain's password policy (realism review, December 27, 2026). On a domain controller
-// the Default Domain Policy owns these settings, so the real fix is the domain policy itself:
-// Set-ADDefaultDomainPasswordPolicy (or the GPO). net accounts [/domain] shows the policy;
-// net accounts /minpwlen or /lockoutthreshold on a DC is accepted but changes nothing that
-// lasts, because Group Policy puts the domain's values back at its next refresh (the lab
-// says so). Long passwords: a minimum of 14 or more; lockout: a threshold of 1 to 10.
+// The domain's password policy (realism review, December 27, 2026, corrected the same day).
+// On a domain the account policy lives in the Default Domain Policy GPO; the PDC emulator
+// writes it onto the domain object (minPwdLength, lockoutThreshold). Set-
+// ADDefaultDomainPasswordPolicy and net accounts /domain both write that object directly,
+// so a GPO that defines the settings (the Default Domain Policy does) puts its values back
+// at the next refresh: the lasting fix is to edit the GPO (ui/guest-gpme.js, the Group
+// Policy Management Editor) and apply it with gpupdate /force. The lab keeps both, with
+// exact values: the domain object's minLen and lockThreshold fixtures, and the GPO's
+// gpoMinLen and gpoLockThreshold (data/missions/spray-1.js content.fixtures).
+export const MIN_LENGTH_MAX = 14; // the editor's limit without RelaxMinimumPasswordLengthLimits
+export const LOCKOUT_MAX = 50; // the lab's limit (the real editor takes up to 999)
+// Fixture states are 'v<number>' (an integer-like key would lose its first-state order).
+const num = (state) => Number(String(state).slice(1));
+const livePolicy = (g) => {
+  const state = stateOf('dc01', flagsOf(g));
+  return { length: num(state.minLen), threshold: num(state.lockThreshold) };
+};
+// The Default Domain Policy's account settings as the editor shows them (a pure read of the
+// scenario list, for ui/guest-gpme.js): numbers, or null for "Not Defined".
+export function gpoSettings(flags) {
+  const state = stateOf('dc01', Array.isArray(flags) ? flags : []);
+  const threshold = num(state.gpoLockThreshold);
+  return Object.freeze({
+    PasswordHistorySize: 24,
+    MaximumPasswordAge: 42,
+    MinimumPasswordAge: 1,
+    MinimumPasswordLength: num(state.gpoMinLen),
+    PasswordComplexity: true,
+    ClearTextPassword: false,
+    LockoutDuration: threshold > 0 ? 30 : null,
+    LockoutBadCount: threshold,
+    ResetLockoutCount: threshold > 0 ? 30 : null,
+  });
+}
+// An edit made in the editor: "MinimumPasswordLength=N" (0..14) or "LockoutBadCount=N"
+// (0..50). Returns the effects that change the GPO (nothing reaches the domain object until
+// gpupdate), or null for anything else. layers/layer2.js passes the editor's 'gpo' events here.
+export function gpoEdit(text) {
+  const match = typeof text === 'string' ? /^(MinimumPasswordLength|LockoutBadCount)=(\d{1,3})$/.exec(text) : null;
+  if (!match) return null;
+  const value = Number(match[2]);
+  if (match[1] === 'MinimumPasswordLength') return value <= MIN_LENGTH_MAX ? [effect('gpoMinLen', `v${value}`)] : null;
+  return value <= LOCKOUT_MAX ? [effect('gpoLockThreshold', `v${value}`)] : null;
+}
+
+// net accounts [/domain] shows the policy; /minpwlen:N and /lockoutthreshold:N write the
+// domain object, which the next Group Policy refresh puts back to the GPO's values.
 export function netAccounts(g, args) {
   const base = { target: g.vm.id };
   const words = args.map(lower);
@@ -207,44 +248,47 @@ export function netAccounts(g, args) {
   }
   const domain = words.includes('/domain') ? ' /domain' : '';
   if (length === null && threshold === null) {
-    const state = stateOf('dc01', flagsOf(g));
+    const live = livePolicy(g);
     return { ...base, echo: `net accounts${domain}`, read: 'ad/policy', lines: [
       'Force user logoff how long after time expires?:       Never',
       'Minimum password age (days):                          1',
       'Maximum password age (days):                          42',
-      `Minimum password length:                              ${state.pwLength === 'long' ? 14 : 7}`,
+      `Minimum password length:                              ${live.length}`,
       'Length of password history maintained:                24',
-      `Lockout threshold:                                    ${state.lockout === 'on' ? 10 : 'Never'}`,
-      'Lockout duration (minutes):                           30',
+      `Lockout threshold:                                    ${live.threshold || 'Never'}`,
+      `Lockout duration (minutes):                           30`,
       'Lockout observation window (minutes):                 30',
       'Computer role:                                        PRIMARY',
       'The command completed successfully.',
     ].map(out) };
   }
+  if ((length !== null && length > MIN_LENGTH_MAX) || (threshold !== null && threshold > LOCKOUT_MAX)) {
+    return { ...base, lines: [err(`System error 87 has occurred. The parameter is incorrect. (simulated: length 0-${MIN_LENGTH_MAX}, threshold 0-${LOCKOUT_MAX})`)], echo: null, failed: true, reason: 'invalid' };
+  }
   const echo = ['net accounts', length !== null ? `/minpwlen:${length}` : '', threshold !== null ? `/lockoutthreshold:${threshold}` : ''].filter(Boolean).join(' ') + domain;
-  return { ...base, echo, lines: [
-    out('The command completed successfully.'),
-    out('(simulated) On a domain controller the Default Domain Policy puts these values back at the next Group Policy refresh.'),
-    out('Set the domain policy itself: Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10'),
-  ] };
+  return { ...base, echo, lines: [out('The command completed successfully.')], effects: liveEffects(length, threshold) };
 }
+const liveEffects = (length, threshold) => [
+  ...(length !== null ? [effect('minLen', `v${length}`)] : []),
+  ...(threshold !== null ? [effect('lockThreshold', `v${threshold}`)] : []),
+];
 
-// Get-ADDefaultDomainPasswordPolicy [-Identity corp.example]: the domain's policy, as the
-// AD module lists it.
+// Get-ADDefaultDomainPasswordPolicy [-Identity corp.example]: the domain object's policy,
+// as the AD module lists it.
 export function getADDefaultDomainPasswordPolicy(g, args) {
   const base = { target: g.vm.id };
   if (args.length && !(args.length === 2 && lower(args[0]) === '-identity' && lower(args[1]) === 'corp.example')) return { ...base, ...notFound('Get-ADDefaultDomainPasswordPolicy') };
-  const state = stateOf('dc01', flagsOf(g));
+  const live = livePolicy(g);
   return { ...base, echo: 'Get-ADDefaultDomainPasswordPolicy', read: 'ad/policy', lines: [
     '',
     'ComplexityEnabled           : True',
     'DistinguishedName           : DC=corp,DC=example',
     'LockoutDuration             : 00:30:00',
     'LockoutObservationWindow    : 00:30:00',
-    `LockoutThreshold            : ${state.lockout === 'on' ? 10 : 0}`,
+    `LockoutThreshold            : ${live.threshold}`,
     'MaxPasswordAge              : 42.00:00:00',
     'MinPasswordAge              : 1.00:00:00',
-    `MinPasswordLength           : ${state.pwLength === 'long' ? 14 : 7}`,
+    `MinPasswordLength           : ${live.length}`,
     'objectClass                 : {domainDNS}',
     'PasswordHistoryCount        : 24',
     'ReversibleEncryptionEnabled : False',
@@ -253,7 +297,8 @@ export function getADDefaultDomainPasswordPolicy(g, args) {
 }
 
 // Set-ADDefaultDomainPasswordPolicy -Identity corp.example [-MinPasswordLength N]
-// [-LockoutThreshold N]: the real fix. Silent on success, as the cmdlet is.
+// [-LockoutThreshold N]: writes the domain object (silent on success, as the cmdlet is).
+// Like net accounts, the next Group Policy refresh puts the GPO's values back.
 export function setADDefaultDomainPasswordPolicy(g, args) {
   const base = { target: g.vm.id };
   const read = readParams(args, { values: ['identity', 'minpasswordlength', 'lockoutthreshold'] });
@@ -262,15 +307,23 @@ export function setADDefaultDomainPasswordPolicy(g, args) {
   }
   const length = read.params.has('minpasswordlength') ? Number(read.params.get('minpasswordlength')) : null;
   const threshold = read.params.has('lockoutthreshold') ? Number(read.params.get('lockoutthreshold')) : null;
-  if ((length !== null && (!Number.isInteger(length) || length < 0 || length > 255)) || (threshold !== null && (!Number.isInteger(threshold) || threshold < 0 || threshold > 999))) {
-    return { ...base, lines: [err('Set-ADDefaultDomainPasswordPolicy : Cannot validate argument.')], echo: null, failed: true, reason: 'invalid' };
+  if ((length !== null && (!Number.isInteger(length) || length < 0 || length > MIN_LENGTH_MAX)) || (threshold !== null && (!Number.isInteger(threshold) || threshold < 0 || threshold > LOCKOUT_MAX))) {
+    return { ...base, lines: [err('Set-ADDefaultDomainPasswordPolicy : The value provided is out of range.')], echo: null, failed: true, reason: 'invalid' };
   }
-  const effects = [
-    ...(length !== null ? [effect('pwLength', length >= 14 ? 'long' : 'short')] : []),
-    ...(threshold !== null ? [effect('lockout', threshold >= 1 && threshold <= 10 ? 'on' : 'off')] : []),
-  ];
   const echo = ['Set-ADDefaultDomainPasswordPolicy -Identity corp.example', length !== null ? `-MinPasswordLength ${length}` : '', threshold !== null ? `-LockoutThreshold ${threshold}` : ''].filter(Boolean).join(' ');
-  return { ...base, echo, lines: [], effects };
+  return { ...base, echo, lines: [], effects: liveEffects(length, threshold) };
+}
+
+// gpupdate /force: applies Group Policy now. On the domain controller (the PDC emulator
+// here) the Default Domain Policy's account settings land on the domain object, replacing
+// whatever net accounts or Set-ADDefaultDomainPasswordPolicy wrote there.
+export function gpupdate(g, args) {
+  const base = { target: g.vm.id };
+  if (args.length > 1 || (args.length === 1 && lower(args[0]) !== '/force')) return { ...base, lines: [err('Usage (simulated): gpupdate [/force]')], echo: null, failed: true, reason: 'invalid' };
+  const gpo = gpoSettings(flagsOf(g));
+  return { ...base, echo: args.length ? 'gpupdate /force' : 'gpupdate', lines: [
+    'Updating policy...', ' ', 'Computer Policy update has completed successfully.', 'User Policy update has completed successfully.', ' ',
+  ].map(out), effects: liveEffects(gpo.MinimumPasswordLength, gpo.LockoutBadCount) };
 }
 
 // ---------- Winbows Defender Firewall ----------
@@ -334,6 +387,7 @@ export const AD_TOOLS = Object.freeze({
   net: netAccounts,
   'get-addefaultdomainpasswordpolicy': getADDefaultDomainPasswordPolicy,
   'set-addefaultdomainpasswordpolicy': setADDefaultDomainPasswordPolicy,
+  gpupdate,
   'new-netfirewallrule': newNetFirewallRule,
   netsh,
 });
