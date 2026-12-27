@@ -182,7 +182,7 @@ test('the whole ticket: Act 1, then Act 2 with hookline\'s own replays, and dc01
   world.run('mail01', 'sudo doveadm move -A Quarantine mailbox INBOX from it-desk@c0rp.example');
   world.run('mail01', "sudo sed -i '$a c0rp.example REJECT' /etc/postfix/sender_access");
   world.run('mail01', 'sudo postmap /etc/postfix/sender_access');
-  world.run('router01', "sed -i '$a address=/c0rp.example/' /etc/dnsmasq.conf");
+  world.run('router01', "sed -i '$a local=/c0rp.example/' /etc/dnsmasq.conf");
   world.run('router01', 'service dnsmasq restart');
   world.run('mail01', 'sudo doveadm sieve deactivate -u analyst');
   world.run('mail01', 'sudo doveadm sieve delete -u analyst sync');

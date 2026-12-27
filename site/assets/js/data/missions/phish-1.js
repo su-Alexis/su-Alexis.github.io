@@ -180,7 +180,7 @@ export const PHISH_1 = Object.freeze({
               opt('delivery', "The message's delivery, in mail01's log"),
               opt('lookup', "The click's lookup of login.c0rp.example, in router01's log"),
               opt('signin', 'The sign-in from ubuntu-red, in mail01\'s log'),
-              opt('filter', 'The filter being stored, in mail01\'s log'),
+              opt('filter', 'A ManageSieve sign-in (the filter upload), in mail01\'s log'),
               opt('password', 'The password the employee typed'),
             ]),
             answer: Object.freeze({ fixed: Object.freeze(['delivery', 'lookup', 'signin', 'filter']) }),
@@ -325,7 +325,7 @@ export const PHISH_1 = Object.freeze({
         })]),
       }),
       hints: Object.freeze([
-        'The log says a filter script was stored over ManageSieve. Filters can quietly forward mail.',
+        'The log shows a sign-in to ManageSieve, the filter service, from the same outside address. Filters can quietly forward mail.',
         "Open mail01's console. doveadm sieve list shows a mailbox's filters and doveadm sieve get prints one (both need sudo).",
         'On mail01: sudo doveadm sieve get -u analyst sync, then answer in Tickets.',
       ]),
@@ -397,8 +397,8 @@ export const PHISH_1 = Object.freeze({
       when: Object.freeze({ match: 'all', labStates: Object.freeze({ mail01: Object.freeze({ senderBlock: 'on' }), router01: Object.freeze({ dns: 'sinkhole' }) }) }),
       hints: Object.freeze([
         'Two doors: mail from the domain, and lookups of its names. A change counts only once the service uses it.',
-        "On mail01, add a line c0rp.example REJECT to /etc/postfix/sender_access and rebuild the map with postmap. On router01, add address=/c0rp.example/ to /etc/dnsmasq.conf and restart dnsmasq.",
-        "On mail01: sudo sed -i '$a c0rp.example REJECT' /etc/postfix/sender_access, then sudo postmap /etc/postfix/sender_access. On router01: sed -i '$a address=/c0rp.example/' /etc/dnsmasq.conf, then service dnsmasq restart",
+        "On mail01, add a line c0rp.example REJECT to /etc/postfix/sender_access and rebuild the map with postmap. On router01, add local=/c0rp.example/ to /etc/dnsmasq.conf and restart dnsmasq.",
+        "On mail01: sudo sed -i '$a c0rp.example REJECT' /etc/postfix/sender_access, then sudo postmap /etc/postfix/sender_access. On router01: sed -i '$a local=/c0rp.example/' /etc/dnsmasq.conf, then service dnsmasq restart",
       ]),
     }),
     Object.freeze({
@@ -528,10 +528,10 @@ export const PHISH_1 = Object.freeze({
       // The employee's account (passwd -l locks it) and the stolen session (doveadm kick).
       Object.freeze({ id: 'account', vm: 'mail01', states: Object.freeze({ active: '', locked: '' }) }),
       Object.freeze({ id: 'sessions', vm: 'mail01', states: Object.freeze({ none: '', attacker: '' }) }),
-      // router01: the sinkhole line in dnsmasq.conf (address=/domain/ with no address makes
-      // dnsmasq answer NXDOMAIN for the domain and every name below it), and whether
-      // dnsmasq runs with it.
-      Object.freeze({ id: 'dnsmasqConf', vm: 'router01', path: 'etc/dnsmasq.conf', states: Object.freeze({ baseline: `${DNSMASQ_CONF}\n`, sinkhole: `${DNSMASQ_CONF}\naddress=/c0rp.example/\n` }) }),
+      // router01: the sinkhole line in dnsmasq.conf (local=/domain/: dnsmasq answers the
+      // domain and every name below it from local data only, so they are NXDOMAIN; realism
+      // review, December 27, 2026), and whether dnsmasq runs with it.
+      Object.freeze({ id: 'dnsmasqConf', vm: 'router01', path: 'etc/dnsmasq.conf', states: Object.freeze({ baseline: `${DNSMASQ_CONF}\n`, sinkhole: `${DNSMASQ_CONF}\nlocal=/c0rp.example/\n` }) }),
       Object.freeze({ id: 'dns', vm: 'router01', states: Object.freeze({ normal: '', sinkhole: '' }) }),
       // ubuntu-red: hookline's landing page, and whether it captured the employee's sign-in
       // (a state only: the lab never shows or keeps a password).
@@ -548,7 +548,7 @@ export const PHISH_1 = Object.freeze({
           '- Corp mail: Postfix takes mail in on 25 and 587, Dovecot keeps the mailboxes (IMAP 993, filters on 4190)',
           '- webmail on 443; mail.log is forwarded to the security desk (ubuntu-blue)',
           '- refuse a sender: add it to /etc/postfix/sender_access, then postmap that file',
-          '- mailbox work: doveadm (search, move, who, kick, sieve)',
+          '- mailbox work: doveadm (search, move, who, kick, sieve); every mailbox has a Quarantine folder',
         ].join('\n'),
       }),
       Object.freeze({

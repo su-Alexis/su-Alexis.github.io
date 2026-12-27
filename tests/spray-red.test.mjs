@@ -117,7 +117,7 @@ test('the whole ticket: Act 1, then Act 2 on dc01 with drizzle\'s own replay, an
   assert.equal(world.has('replay-seen'), false);
   world.run('dc01', 'Set-ADAccountPassword -Identity svc-backup -Reset');
   world.run('dc01', 'Set-ADUser -Identity svc-backup -PasswordNeverExpires $false');
-  world.run('dc01', 'net accounts /minpwlen:14 /lockoutthreshold:10 /domain');
+  world.run('dc01', 'Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10');
   for (const id of ['preserve', 'contain', 'policy']) assert.ok(world.has(id), id);
   const replay = world.run('parrot01', 'drizzle spray dc01.corp.example');
   assert.match(texts(replay), /0 valid accounts/);

@@ -12,18 +12,30 @@
 import { SCENARIOS } from '../data/scenarios/index.js';
 import { evidenceLines } from './scenario.js';
 
-const ROW = /^(\d\d\/\d\d\/\d{4} \d\d:\d\d:\d\d)\s+(\d{4}) (\w+)\s+(.+)$/;
+const ROW = /^(\d\d\/\d\d\/\d{4}) (\d\d):(\d\d:\d\d)\s+(\d{4}) (\w+)\s+(.+)$/;
 const list = (value) => (Array.isArray(value) ? value : []);
+// The Security log's events are audits (realism review, December 27, 2026): Event Viewer's
+// first column there is Keywords, Audit Success or Audit Failure, and Get-EventLog's
+// EntryType is SuccessAudit or FailureAudit. These Ids are the failures.
+const AUDIT_FAILURES = Object.freeze([4625, 4771, 4776]);
+// "10/11/2026" and "09:41:02" -> "10/11/2026 9:41:02 AM", as an en-US server shows times.
+function clock(date, hour, rest) {
+  const h = Number(hour);
+  return `${date} ${((h + 11) % 12) + 1}:${rest} ${h < 12 ? 'AM' : 'PM'}`;
+}
 
 // The machines that keep a Winbows event log (a scenario with a log).
 export const hasEventLog = (vmId) => SCENARIOS.some((scenario) => scenario.vm === vmId && scenario.log);
 
 // One row read back: the message's "Name: value" pairs become fields (Account Name,
-// Client Address, Failure Code and so on), for Event Viewer's details pane.
+// Client Address, Failure Code and so on), for Event Viewer's details pane. time is shown
+// in the 12-hour form; the row itself stays as logged (evidence copies compare rows).
 function parse(row) {
   const match = ROW.exec(row);
   if (!match) return null;
-  const [, time, id, level, text] = match;
+  const [, date, hour, rest, id, level, text] = match;
+  const time = clock(date, hour, rest);
+  const keywords = AUDIT_FAILURES.includes(Number(id)) ? 'Audit Failure' : 'Audit Success';
   const parts = text.split(/ {2,}/);
   const fields = parts.slice(1).map((part) => {
     const at = part.indexOf(': ');
@@ -36,11 +48,12 @@ function parse(row) {
   const lead = split > 0 ? head.slice(split + 2) : '';
   const leadAt = lead.indexOf(': ');
   if (leadAt > 0) fields.unshift(Object.freeze({ name: lead.slice(0, leadAt), value: lead.slice(leadAt + 2) }));
-  return Object.freeze({ time, id: Number(id), level, message, fields: Object.freeze(fields), row });
+  return Object.freeze({ time, id: Number(id), level, keywords, message, fields: Object.freeze(fields), row });
 }
 
 // A machine's Security log, newest first, as Get-WinEvent and Event Viewer list it:
-// [{ time, id, level, message, fields, row }]. ids: only these event Ids (all when empty).
+// [{ time, id, level, keywords, message, fields, row }]. ids: only these event Ids (all
+// when empty).
 export function securityLog(vmId, flags, { ids = [] } = {}) {
   const scenario = SCENARIOS.find((entry) => entry.vm === vmId && entry.log);
   if (!scenario) return [];
@@ -58,9 +71,11 @@ export function eventTable(events) {
     ' ',
     '   ProviderName: Macrosoft-Winbows-Security-Auditing',
     ' ',
-    'TimeCreated                Id LevelDisplayName Message',
-    '-----------                -- ---------------- -------',
-    ...events.map((event) => `${event.time.padEnd(22)} ${String(event.id).padStart(6)} ${event.level.padEnd(16)} ${event.message}${event.fields.length ? ` ${event.fields.map((field) => `${field.name}: ${field.value}`).join('  ')}` : ''}`),
+    'TimeCreated                     Id LevelDisplayName Message',
+    '-----------                     -- ---------------- -------',
+    // Real PowerShell shows only the message's first line here (| Format-List shows the
+    // rest); the lab adds the key fields on the row, since its shell takes no pipes.
+    ...events.map((event) => `${event.time.padEnd(27)} ${String(event.id).padStart(6)} ${event.level.padEnd(16)} ${event.message}${event.fields.length ? ` ${event.fields.map((field) => `${field.name}: ${field.value}`).join('  ')}` : ''}`),
     ' ',
   ];
 }

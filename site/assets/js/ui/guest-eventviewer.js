@@ -13,7 +13,7 @@
 // The layout is the real MMC snap-in's, in the light classic look Server Manager uses on
 // dc01 (the ev-* rules at the end of layer2.css), with the lab's parody vendor names
 // ("Macrosoft Winbows security auditing."): the console tree (Event Viewer (Local) >
-// Winbows Logs > Security, the only log), the event list (Level, Date and Time, Source,
+// Winbows Logs > Security, the only log), the event list (Keywords, Date and Time, Source,
 // Event ID, Task Category) over the selected event's details, and the Actions pane, whose
 // "Filter Current Log..." opens a field for Event IDs with Apply and Clear.
 //
@@ -54,7 +54,9 @@ const PLACEMENT = Object.freeze({ x: 5, y: 4, w: 86, h: 84 });
 
 // The event list's columns, as [cell class, heading], in the real Security log's order.
 const COLUMNS = Object.freeze([
-  ['ev-level', 'Level'], ['ev-time', 'Date and Time'], ['ev-source', 'Source'], ['ev-id', 'Event ID'], ['ev-task', 'Task Category'],
+  // The Security log's first column is Keywords (Audit Success / Audit Failure), as on a
+  // real server (realism review, December 27, 2026).
+  ['ev-level', 'Keywords'], ['ev-time', 'Date and Time'], ['ev-source', 'Source'], ['ev-id', 'Event ID'], ['ev-task', 'Task Category'],
 ]);
 
 // The Task Category column: the categories Winbows files these Security events under.
@@ -251,9 +253,9 @@ export function eventViewerApp({ vm, windows, life, onEvent = () => {}, load = (
       const category = taskCategory(entry.id);
       const row = control(eventKey(entry), el('button', {
         className: `ev-row${picked ? ' is-picked' : ''}`,
-        attrs: { 'aria-pressed': String(picked), 'aria-label': `${entry.level}. ${entry.time}. Event ${entry.id}, ${category}.` },
+        attrs: { 'aria-pressed': String(picked), 'aria-label': `${entry.keywords}. ${entry.time}. Event ${entry.id}, ${category}.` },
       }, [
-        el('span', { className: 'ev-cell ev-level', text: entry.level }),
+        el('span', { className: 'ev-cell ev-level', text: entry.keywords }),
         el('span', { className: 'ev-cell ev-time', text: entry.time }),
         el('span', { className: 'ev-cell ev-source', text: EVENT_SOURCE }),
         el('span', { className: 'ev-cell ev-id', text: String(entry.id) }),
@@ -306,6 +308,7 @@ export function eventViewerApp({ vm, windows, life, onEvent = () => {}, load = (
           pair('ev-prop', 'Event ID', String(event.id)),
           pair('ev-prop', 'Task Category', taskCategory(event.id)),
           pair('ev-prop', 'Level', event.level),
+          pair('ev-prop', 'Keywords', event.keywords),
           pair('ev-prop', 'Computer', vm.host || vm.id),
         ]),
       ]),

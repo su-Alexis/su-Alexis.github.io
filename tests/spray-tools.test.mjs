@@ -56,16 +56,21 @@ test("Get-ADUser shows svc-backup's old, never-expiring password, and the fixes 
   assert.match(world.run('Get-ADUser -Filter *').text, /kberg/);
 });
 
-test('net accounts shows and sets the domain policy: long passwords, and a lockout threshold', () => {
+test('the domain policy is set with Set-ADDefaultDomainPasswordPolicy; net accounts shows it, and its changes do not last on a DC', () => {
   const world = dc();
   assert.match(world.run('net accounts').text, /Minimum password length:\s+7[\s\S]*Lockout threshold:\s+Never/);
-  world.run('net accounts /minpwlen:14 /lockoutthreshold:10 /domain');
+  // net accounts on a domain controller: Group Policy puts the values back, so nothing changes.
+  assert.match(world.run('net accounts /minpwlen:14 /lockoutthreshold:10 /domain').text, /Default Domain Policy puts these values back/);
+  assert.deepEqual([stateOf('dc01', world.scenario).pwLength, stateOf('dc01', world.scenario).lockout], ['short', 'off']);
+  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10');
+  assert.match(world.run('Get-ADDefaultDomainPasswordPolicy').text, /LockoutThreshold\s+: 10[\s\S]*MinPasswordLength\s+: 14/);
   assert.match(world.run('net accounts /domain').text, /Minimum password length:\s+14[\s\S]*Lockout threshold:\s+10/);
   assert.deepEqual([stateOf('dc01', world.scenario).pwLength, stateOf('dc01', world.scenario).lockout], ['long', 'on']);
   // Too short or too loose does not count.
-  world.run('net accounts /minpwlen:8 /lockoutthreshold:50');
+  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 8 -LockoutThreshold 50');
   assert.deepEqual([stateOf('dc01', world.scenario).pwLength, stateOf('dc01', world.scenario).lockout], ['short', 'off']);
   assert.equal(world.run('net user hacker /add').result.outcome, 'failed');
+  assert.equal(world.run('Set-ADDefaultDomainPasswordPolicy -Identity other.example -MinPasswordLength 14').result.outcome, 'failed');
 });
 
 test('wevtutil exports the log as it is, so a copy holds every line', () => {

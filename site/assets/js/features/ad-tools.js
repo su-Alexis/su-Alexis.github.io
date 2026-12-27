@@ -83,10 +83,15 @@ export function getEventLog(g, args) {
   return { ...base, echo, read: id ? `eventlog/security/${id}` : 'eventlog/security', lines: [
     ' ', '   Index Time          EntryType   Source                 InstanceID Message',
     '   ----- ----          ---------   ------                 ---------- -------',
-    ...events.map((event, n) => `${String(total - n).padStart(8)} ${event.time.slice(0, 5)} ${event.time.slice(11, 16)}  SuccessA... Macrosoft-Winbows...  ${String(event.id).padStart(10)} ${event.message}${event.fields.length ? ` ${event.fields.map((field) => `${field.name}: ${field.value}`).join('  ')}` : ''}`),
+    // Time as Get-EventLog shows it ("Oct 11 09:41"), and EntryType by audit result.
+    ...events.map((event, n) => `${String(total - n).padStart(8)} ${shortTime(event.row)}  ${event.keywords === 'Audit Failure' ? 'FailureA...' : 'SuccessA...'} Macrosoft-Winbows...  ${String(event.id).padStart(10)} ${event.message}${event.fields.length ? ` ${event.fields.map((field) => `${field.name}: ${field.value}`).join('  ')}` : ''}`),
     ' ',
   ].map(out) };
 }
+
+// "10/11/2026 09:41:02 ..." (a logged row) -> "Oct 11 09:41".
+const MONTHS = Object.freeze(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
+const shortTime = (row) => `${MONTHS[Number(row.slice(0, 2)) - 1]} ${row.slice(3, 5)} ${row.slice(11, 16)}`;
 
 // ---------- Active Directory ----------
 // What dc01 knows about each account (authored), with svc-backup's live state.
@@ -122,22 +127,34 @@ export function getADUser(g, args) {
   const isSvc = user === 'svc-backup';
   const all = asked.includes('*');
   const want = (name) => all || asked.includes(name);
+  // The default properties, in the order the AD module lists them (realism review,
+  // December 27, 2026), with the asked-for ones in their places.
+  const [given, ...rest] = info.name.split(' ');
+  const surname = rest.join(' ');
   const lines = [
     '',
+    ...(want('description') && isSvc ? ['Description          : Nightly backup job (set up 2019)'] : []),
     `DistinguishedName    : CN=${info.name},${isSvc ? 'OU=Service Accounts' : 'CN=Users'},DC=corp,DC=example`,
     'Enabled              : True',
-    ...(want('description') && isSvc ? ['Description          : Nightly backup job (set up 2019)'] : []),
+    ...(isSvc || user === 'Administrator' ? [] : [`GivenName            : ${given}`]),
     ...(want('lastlogondate') ? [`LastLogonDate        : ${info.logon}`] : []),
     `Name                 : ${info.name}`,
+    'ObjectClass          : user',
+    `ObjectGUID           : ${guidFor(user)}`,
     ...(want('passwordlastset') ? [`PasswordLastSet      : ${isSvc && state.svcPassword === 'reset' ? '10/11/2026 (just now)' : info.set}`] : []),
     ...(want('passwordneverexpires') ? [`PasswordNeverExpires : ${isSvc ? (state.svcExpiry === 'never' ? 'True' : 'False') : 'False'}`] : []),
     `SamAccountName       : ${user}`,
+    `SID                  : S-1-5-21-3841209571-2219780451-1185437608-${ridFor(user)}`,
+    ...(surname ? [`Surname              : ${surname}`] : []),
     `UserPrincipalName    : ${user}@corp.example`,
     '',
   ];
   const props = read.params.has('properties') ? ` -Properties ${all ? '*' : asked.map((name) => PROPERTY_NAMES[name]).join(',')}` : '';
   return { ...base, echo: `Get-ADUser ${user}${props}`, lines: lines.map(out), read: `ad/user/${user}` };
 }
+// Fixed, made-up identifiers per account (lab values, never real ones).
+const ridFor = (user) => (user === 'Administrator' ? 500 : 1100 + ACCOUNTS.indexOf(user));
+const guidFor = (user) => `4f1c${String(ACCOUNTS.indexOf(user)).padStart(4, '0')}-7a2e-4b1d-9c3f-0a5e6d7b8c9d`;
 const PROPERTY_NAMES = Object.freeze({ passwordlastset: 'PasswordLastSet', passwordneverexpires: 'PasswordNeverExpires', lastlogondate: 'LastLogonDate', description: 'Description' });
 
 // Set-ADAccountPassword [-Identity] <name> -Reset: the lab sets a long random password and
@@ -169,10 +186,12 @@ export function setADUser(g, args) {
   return { ...base, echo, lines: [], effects: [effect('svcExpiry', flag === '$false' ? 'expires' : 'never')] };
 }
 
-// net accounts [/domain] shows the domain's password policy; with /minpwlen:N and/or
-// /lockoutthreshold:N it sets it (the shell's command names are kept short, so the policy
-// is set the classic way rather than with Set-ADDefaultDomainPasswordPolicy). Long
-// passwords: a minimum of 14 or more; lockout: a threshold between 1 and 10 attempts.
+// The domain's password policy (realism review, December 27, 2026). On a domain controller
+// the Default Domain Policy owns these settings, so the real fix is the domain policy itself:
+// Set-ADDefaultDomainPasswordPolicy (or the GPO). net accounts [/domain] shows the policy;
+// net accounts /minpwlen or /lockoutthreshold on a DC is accepted but changes nothing that
+// lasts, because Group Policy puts the domain's values back at its next refresh (the lab
+// says so). Long passwords: a minimum of 14 or more; lockout: a threshold of 1 to 10.
 export function netAccounts(g, args) {
   const base = { target: g.vm.id };
   const words = args.map(lower);
@@ -202,12 +221,56 @@ export function netAccounts(g, args) {
       'The command completed successfully.',
     ].map(out) };
   }
+  const echo = ['net accounts', length !== null ? `/minpwlen:${length}` : '', threshold !== null ? `/lockoutthreshold:${threshold}` : ''].filter(Boolean).join(' ') + domain;
+  return { ...base, echo, lines: [
+    out('The command completed successfully.'),
+    out('(simulated) On a domain controller the Default Domain Policy puts these values back at the next Group Policy refresh.'),
+    out('Set the domain policy itself: Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10'),
+  ] };
+}
+
+// Get-ADDefaultDomainPasswordPolicy [-Identity corp.example]: the domain's policy, as the
+// AD module lists it.
+export function getADDefaultDomainPasswordPolicy(g, args) {
+  const base = { target: g.vm.id };
+  if (args.length && !(args.length === 2 && lower(args[0]) === '-identity' && lower(args[1]) === 'corp.example')) return { ...base, ...notFound('Get-ADDefaultDomainPasswordPolicy') };
+  const state = stateOf('dc01', flagsOf(g));
+  return { ...base, echo: 'Get-ADDefaultDomainPasswordPolicy', read: 'ad/policy', lines: [
+    '',
+    'ComplexityEnabled           : True',
+    'DistinguishedName           : DC=corp,DC=example',
+    'LockoutDuration             : 00:30:00',
+    'LockoutObservationWindow    : 00:30:00',
+    `LockoutThreshold            : ${state.lockout === 'on' ? 10 : 0}`,
+    'MaxPasswordAge              : 42.00:00:00',
+    'MinPasswordAge              : 1.00:00:00',
+    `MinPasswordLength           : ${state.pwLength === 'long' ? 14 : 7}`,
+    'objectClass                 : {domainDNS}',
+    'PasswordHistoryCount        : 24',
+    'ReversibleEncryptionEnabled : False',
+    '',
+  ].map(out) };
+}
+
+// Set-ADDefaultDomainPasswordPolicy -Identity corp.example [-MinPasswordLength N]
+// [-LockoutThreshold N]: the real fix. Silent on success, as the cmdlet is.
+export function setADDefaultDomainPasswordPolicy(g, args) {
+  const base = { target: g.vm.id };
+  const read = readParams(args, { values: ['identity', 'minpasswordlength', 'lockoutthreshold'] });
+  if (!read || lower(read.params.get('identity') || '') !== 'corp.example' || (!read.params.has('minpasswordlength') && !read.params.has('lockoutthreshold'))) {
+    return { ...base, ...notFound('Set-ADDefaultDomainPasswordPolicy') };
+  }
+  const length = read.params.has('minpasswordlength') ? Number(read.params.get('minpasswordlength')) : null;
+  const threshold = read.params.has('lockoutthreshold') ? Number(read.params.get('lockoutthreshold')) : null;
+  if ((length !== null && (!Number.isInteger(length) || length < 0 || length > 255)) || (threshold !== null && (!Number.isInteger(threshold) || threshold < 0 || threshold > 999))) {
+    return { ...base, lines: [err('Set-ADDefaultDomainPasswordPolicy : Cannot validate argument.')], echo: null, failed: true, reason: 'invalid' };
+  }
   const effects = [
     ...(length !== null ? [effect('pwLength', length >= 14 ? 'long' : 'short')] : []),
     ...(threshold !== null ? [effect('lockout', threshold >= 1 && threshold <= 10 ? 'on' : 'off')] : []),
   ];
-  const echo = ['net accounts', length !== null ? `/minpwlen:${length}` : '', threshold !== null ? `/lockoutthreshold:${threshold}` : ''].filter(Boolean).join(' ') + domain;
-  return { ...base, echo, lines: [out('The command completed successfully.')], effects };
+  const echo = ['Set-ADDefaultDomainPasswordPolicy -Identity corp.example', length !== null ? `-MinPasswordLength ${length}` : '', threshold !== null ? `-LockoutThreshold ${threshold}` : ''].filter(Boolean).join(' ');
+  return { ...base, echo, lines: [], effects };
 }
 
 // ---------- Winbows Defender Firewall ----------
@@ -226,8 +289,15 @@ export function newNetFirewallRule(g, args) {
   const rule = firewallRules('dc01').find((entry) => entry.seat && entry.seat.ip === address);
   if (!rule) return { ...base, lines: [err('New-NetFirewallRule : (simulated) only a lab machine\'s address can be blocked here.')], echo: null, failed: true, reason: 'invalid' };
   const echo = `New-NetFirewallRule -DisplayName (name not kept) -RemoteAddress ${address} -Action Block`;
+  // The rule object as PowerShell prints it (the address filter is a separate object, as in
+  // Winbows: Get-NetFirewallAddressFilter shows it).
   return { ...base, echo, lines: [
-    '', 'Name          : {5d1c7e2a-lab}', 'DisplayName   : (as given)', 'Enabled       : True', 'Direction     : Inbound', 'Action        : Block', `RemoteAddress : ${address}`, '',
+    '', 'Name                          : {5d1c7e2a-0b4f-4c1e-9a6d-3e8f2b7c1d40}', 'DisplayName                   : (as given)',
+    'Description                   :', 'DisplayGroup                  :', 'Group                         :', 'Enabled                       : True',
+    'Profile                       : Any', 'Platform                      : {}', 'Direction                     : Inbound', 'Action                        : Block',
+    'EdgeTraversalPolicy           : Block', 'LooseSourceMapping            : False', 'LocalOnlyMapping              : False', 'Owner                         :',
+    'PrimaryStatus                 : OK', "Status                        : The rule was parsed successfully from the store. (65536)",
+    'EnforcementStatus             : NotApplicable', 'PolicyStoreSource             : PersistentStore', 'PolicyStoreSourceType         : Local', '',
   ].map(out), effects: [{ vm: 'dc01', fixture: rule.fixture.id, value: 'on' }] };
 }
 
@@ -262,6 +332,8 @@ export const AD_TOOLS = Object.freeze({
   'set-adaccountpassword': setADAccountPassword,
   'set-aduser': setADUser,
   net: netAccounts,
+  'get-addefaultdomainpasswordpolicy': getADDefaultDomainPasswordPolicy,
+  'set-addefaultdomainpasswordpolicy': setADDefaultDomainPasswordPolicy,
   'new-netfirewallrule': newNetFirewallRule,
   netsh,
 });

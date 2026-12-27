@@ -28,13 +28,15 @@ test("dc01's Security log: its own events, then the trail, newest first, filtere
   assert.equal(hasEventLog('web01'), false);
   const quiet = securityLog('dc01', []);
   assert.equal(quiet.length, 5);
-  assert.equal(quiet[0].time, '10/11/2026 08:02:31', 'newest first');
+  assert.equal(quiet[0].time, '10/11/2026 8:02:31 AM', 'newest first, as an en-US server shows it');
+  assert.equal(quiet[0].keywords, 'Audit Success');
   const trail = [...IN_SCOPE.filter((user) => user !== 'svc-backup').map((user) => `e-dc01-kerb-fail-${user}-parrot01`),
     'e-dc01-kerb-ok-svc-backup-parrot01', 'e-dc01-logon-net-svc-backup-parrot01'];
   const failures = securityLog('dc01', trail, { ids: [4771] });
   assert.equal(failures.length, 8);
   const event = failures.find((entry) => entry.fields.some((field) => field.name === 'Account Name' && field.value === 'mchen'));
   assert.equal(event.id, 4771);
+  assert.equal(event.keywords, 'Audit Failure');
   assert.deepEqual(event.fields.map((field) => field.name), ['Account Name', 'Service Name', 'Client Address', 'Failure Code']);
   assert.equal(event.fields.find((field) => field.name === 'Client Address').value, VMS.find((vm) => vm.id === 'parrot01').ip);
   const hit = securityLog('dc01', trail, { ids: [4768] });

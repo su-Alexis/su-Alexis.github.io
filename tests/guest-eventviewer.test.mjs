@@ -96,7 +96,7 @@ function setup(t, { seat = 'dc01', load } = {}) {
 }
 
 // dc01's Security log as the list should show it: one row of cells per event, newest first.
-const expectedRows = (flags) => securityLog('dc01', flags).map((event) => [event.level, event.time, EVENT_SOURCE, String(event.id), taskCategory(event.id)]);
+const expectedRows = (flags) => securityLog('dc01', flags).map((event) => [event.keywords, event.time, EVENT_SOURCE, String(event.id), taskCategory(event.id)]);
 const SPRAY = ['e-dc01-kerb-fail-mchen-parrot01', 'e-dc01-kerb-fail-svc-backup-parrot01'];
 
 test('only dc01, the machine with an event log, gets the app', (t) => {
@@ -119,14 +119,14 @@ test("the list shows dc01's authored events newest first, with the Security log'
   app.openViewer();
   assert.equal(app.title, 'Event Viewer');
   assert.deepEqual(app.events, [['app', 'eventvwr']]);
-  assert.deepEqual(app.one('ev-columns').children.map((cell) => cell.textContent), ['Level', 'Date and Time', 'Source', 'Event ID', 'Task Category']);
+  assert.deepEqual(app.one('ev-columns').children.map((cell) => cell.textContent), ['Keywords', 'Date and Time', 'Source', 'Event ID', 'Task Category']);
   assert.deepEqual(app.rows(), expectedRows([]));
   assert.deepEqual(app.rows(), [
-    ['Information', '10/11/2026 08:02:31', 'Macrosoft Winbows security auditing.', '4624', 'Logon'],
-    ['Information', '10/11/2026 08:02:31', 'Macrosoft Winbows security auditing.', '4768', 'Kerberos Authentication Service'],
-    ['Information', '10/10/2026 17:31:09', 'Macrosoft Winbows security auditing.', '4634', 'Logoff'],
-    ['Information', '10/10/2026 17:02:44', 'Macrosoft Winbows security auditing.', '4624', 'Logon'],
-    ['Information', '10/10/2026 17:02:44', 'Macrosoft Winbows security auditing.', '4768', 'Kerberos Authentication Service'],
+    ['Audit Success', '10/11/2026 8:02:31 AM', 'Macrosoft Winbows security auditing.', '4624', 'Logon'],
+    ['Audit Success', '10/11/2026 8:02:31 AM', 'Macrosoft Winbows security auditing.', '4768', 'Kerberos Authentication Service'],
+    ['Audit Success', '10/10/2026 5:31:09 PM', 'Macrosoft Winbows security auditing.', '4634', 'Logoff'],
+    ['Audit Success', '10/10/2026 5:02:44 PM', 'Macrosoft Winbows security auditing.', '4624', 'Logon'],
+    ['Audit Success', '10/10/2026 5:02:44 PM', 'Macrosoft Winbows security auditing.', '4768', 'Kerberos Authentication Service'],
   ]);
   assert.equal(app.one('ev-log-name').textContent, 'Security');
   assert.equal(app.count(), 'Number of events: 5');
@@ -138,7 +138,7 @@ test("the list shows dc01's authored events newest first, with the Security log'
   const first = app.all('ev-row')[0];
   assert.equal(document.activeElement, first);
   assert.equal(first.getAttribute('aria-pressed'), 'false');
-  assert.equal(first.getAttribute('aria-label'), 'Information. 10/11/2026 08:02:31. Event 4624, Logon.');
+  assert.equal(first.getAttribute('aria-label'), 'Audit Success. 10/11/2026 8:02:31 AM. Event 4624, Logon.');
   assert.deepEqual(app.empty(), ['Select an event to see its details.']);
   assert.equal(app.field(), null, 'the filter field shows only from Filter Current Log...');
   assert.equal(app.button('Clear Filter'), null);
@@ -303,7 +303,7 @@ test('selecting an event shows its fields and reports it once per row per window
   });
   assert.deepEqual(app.pairs('ev-prop'), {
     'Log Name:': 'Security', 'Source:': 'Macrosoft Winbows security auditing', 'Logged:': mchen.time, 'Event ID:': '4771',
-    'Task Category:': 'Kerberos Authentication Service', 'Level:': 'Information', 'Computer:': 'dc01.corp.example',
+    'Task Category:': 'Kerberos Authentication Service', 'Level:': 'Information', 'Keywords:': 'Audit Failure', 'Computer:': 'dc01.corp.example',
   });
   const row = app.row(mchen.time);
   assert.equal(row.getAttribute('aria-pressed'), 'true');
@@ -369,7 +369,7 @@ test('new evidence on the shared trail appears after a progress redraw', (t) => 
   addEvidence(['e-dc01-kerb-fail-mchen-parrot01']);
   assert.equal(app.paints, paints + 1, 'redrawn once by the progress change');
   assert.equal(app.count(), 'Number of events: 6');
-  assert.deepEqual(app.rows()[0], ['Information', securityLog('dc01', ['e-dc01-kerb-fail-mchen-parrot01'])[0].time, EVENT_SOURCE, '4771', 'Kerberos Authentication Service']);
+  assert.deepEqual(app.rows()[0], ['Audit Failure', securityLog('dc01', ['e-dc01-kerb-fail-mchen-parrot01'])[0].time, EVENT_SOURCE, '4771', 'Kerberos Authentication Service']);
   assert.equal(app.filtered(), 'Filtered: Log: Security; Event IDs: 4771, 4624. Number of events: 3');
   assert.equal(app.field().value, '47');
   assert.equal(document.activeElement, app.field());

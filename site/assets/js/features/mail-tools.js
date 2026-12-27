@@ -149,7 +149,7 @@ export function passwd(g, args) {
   const locked = user === 'analyst' && stateOf('mail01', flagsOf(g)).account === 'locked';
   if (flag === '-S') return { ...base, echo, lines: [out(`${user} ${locked ? 'L' : 'P'} 10/01/2026 0 99999 7 -1`)] };
   if (user !== 'analyst') return { ...base, lines: [err('passwd: (simulated) only analyst\'s account is part of this ticket')], echo, failed: true, reason: 'invalid' };
-  return { ...base, echo, lines: [out('passwd: password changed.')], effects: [effect('mail01', 'account', flag === '-l' ? 'locked' : 'active')] };
+  return { ...base, echo, lines: [out('passwd: password expiry information changed.')], effects: [effect('mail01', 'account', flag === '-l' ? 'locked' : 'active')] };
 }
 
 // ---------- service (router01) ----------

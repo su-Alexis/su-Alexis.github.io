@@ -282,7 +282,7 @@ export const SPRAY_1 = Object.freeze({
       when: Object.freeze({ match: 'all', labStates: Object.freeze({ dc01: Object.freeze({ svcPassword: 'reset', svcExpiry: 'expires' }) }) }),
       hints: Object.freeze([
         'A guessed password stays good until it is changed, and a password that never expires never gets changed.',
-        'Set-ADAccountPassword -Reset sets a new one (the lab picks a long random password); Set-ADUser turns off PasswordNeverExpires.',
+        'Set-ADAccountPassword -Reset sets a new one (the lab picks a long random password); Set-ADUser turns off PasswordNeverExpires. On a real network, also give the backup job its new password, or better, move it to a group Managed Service Account.',
         'In PowerShell: Set-ADAccountPassword -Identity svc-backup -Reset, then Set-ADUser -Identity svc-backup -PasswordNeverExpires $false',
       ]),
     }),
@@ -293,8 +293,8 @@ export const SPRAY_1 = Object.freeze({
       when: Object.freeze({ match: 'all', labStates: Object.freeze({ dc01: Object.freeze({ pwLength: 'long', lockout: 'on' }) }) }),
       hints: Object.freeze([
         'A long minimum length makes seasonal guesses useless; a lockout threshold stops repeated guessing at one account.',
-        'net accounts shows the domain policy; /minpwlen and /lockoutthreshold set it (14 or more, and 10 or fewer).',
-        'In PowerShell: net accounts /minpwlen:14 /lockoutthreshold:10 /domain',
+        "On a domain controller the domain policy owns these settings (net accounts only shows them; a change there is undone by Group Policy). Get-ADDefaultDomainPasswordPolicy shows the policy and Set-ADDefaultDomainPasswordPolicy sets it: 14 or more characters, and 10 or fewer attempts.",
+        'In PowerShell: Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10',
       ]),
     }),
     Object.freeze({
@@ -329,7 +329,7 @@ export const SPRAY_1 = Object.freeze({
             options: Object.freeze([
               opt('preserved', 'Exported the Security log before changing anything'),
               opt('reset', "Reset svc-backup's password and made it expire"),
-              opt('policy', 'Required 14-character passwords and set a lockout threshold'),
+              opt('policy', 'Set the domain policy: 14-character passwords and a lockout threshold'),
               opt('replayed', 'Replayed the spray from parrot01 and saw it fail'),
               opt('disabled', 'Disabled every account in the domain'),
               opt('blocked', 'Blocked parrot01 at dc01\'s firewall'),

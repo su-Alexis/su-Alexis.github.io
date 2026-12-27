@@ -69,7 +69,7 @@ function preserve(world) {
 function fix(world) {
   world.run('Set-ADAccountPassword -Identity svc-backup -Reset');
   world.run('Set-ADUser -Identity svc-backup -PasswordNeverExpires $false');
-  world.run('net accounts /minpwlen:14 /lockoutthreshold:10 /domain');
+  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -MinPasswordLength 14 -LockoutThreshold 10');
 }
 
 test('Act 2 end to end on dc01: investigate, export, fix, replay, close, and cam01 unlocks', () => {
@@ -129,11 +129,11 @@ test('the ticket closes only while the fixes hold', () => {
   preserve(world);
   fix(world);
   // Undo the lockout after its step ticked: the step stays ticked, the ticket stays open.
-  world.run('net accounts /lockoutthreshold:0 /domain');
+  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -LockoutThreshold 0');
   assert.ok(world.has('policy'));
   world.feed(replay());
   world.answer('replay');
   assert.equal(world.has('done'), false);
-  world.run('net accounts /lockoutthreshold:10 /domain');
+  world.run('Set-ADDefaultDomainPasswordPolicy -Identity corp.example -LockoutThreshold 10');
   assert.ok(world.has('done'));
 });
