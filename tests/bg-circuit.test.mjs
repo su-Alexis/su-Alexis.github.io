@@ -1118,10 +1118,12 @@ test('a card slot has pairs of its own out to it and back, the ones out through 
   for (const board of [...desktops, ...edgeBoards]) {
     const { where = 'desktop' } = board;
     const slots = board.chips.filter((part) => part.type === 'pcie' || part.type === 'm2');
-    assert.ok(slots.length <= 2 && new Set(slots.map((slot) => slot.label)).size === slots.length, `one or two, ${where}`);
+    // (A second drive at 1080p, where there is room for it, makes three.)
+    assert.ok(slots.length <= 3 && new Set(slots.map((slot) => slot.label)).size === slots.length, `one to three, ${where}`);
     const onTop = board.chips.find((part) => part.kind === 'port').sides[0].out[1] === 1;
     for (const slot of slots) {
-      seen[slot.label] = (seen[slot.label] || 0) + 1;
+      const kind = slot.type === 'm2' ? 'M.2' : slot.label; // (M.2_1 and on where there are more)
+      seen[kind] = (seen[kind] || 0) + 1;
       const into = board.traces.filter((t) => t.end === slot);
       // (An M.2 slot's go on to the drive in it, the next test, and one to its light, stage 11.)
       assert.ok(board.traces.every((t) => t.chip !== slot || onCard(t) || (slot.type === 'm2' && t.end && t.end.light)) && into.every((t) => t.pair), `paired lines and nothing else, ${where}`);
@@ -1220,14 +1222,16 @@ test('an M.2 slot has a drive in it, whose controller takes what is sent and has
   assert.ok(drives >= 5 && lengths.size === 2, `both lengths (${drives} drives, ${[...lengths]})`);
 });
 
-// Owner request, December 27, 2026: at 4K the board could be filled out better, "maybe two
-// m.2s and have them more full sized". (At 125% a 4K screen still shows 307 by 164 cells.)
-test('a 4K screen has two drives, both full-sized, each with a slot of its own size beside it', () => {
+// Owner requests, December 27, 2026: at 4K the board could be filled out better, "maybe two
+// m.2s and have them more full sized", and then "3 m.2's in the 4k version comfortably", the
+// same at 1440p if they fit, and at 1080p two or one. (At 125% a 4K screen still shows 307 by
+// 164 cells.)
+test('a 4K screen has three drives, all full-sized, with slots of their own sizes beside them', () => {
   let made = 0;
   for (const [cols, rows, seed] of [[384, 203, SEED * 10 + 1], [307, 164, SEED * 10 + 2], [384, 216, SEED * 10 + 3]]) {
     // As many main parts as the page asks for there (MAX_PARTS in ui/bg-circuit.js grows past 1440p).
     const px = cols * rows * 100;
-    const board = planBoard(cols, rows, Math.min(Math.round(40 * px / (2560 * 1440)), Math.round(px / 75000)), seed, { cols, rows });
+    const board = { cols, rows, ...planBoard(cols, rows, Math.min(Math.round(40 * px / (2560 * 1440)), Math.round(px / 75000)), seed, { cols, rows }) };
     const where = `${cols}x${rows}, seed ${seed}`;
     // Every rule a smaller board keeps, on all of that.
     const lacks = EVERY.filter((what) => !board.chips.some((part) => part.label === what || part.type === what || part.kind === what || part[what]));
@@ -1249,25 +1253,48 @@ test('a 4K screen has two drives, both full-sized, each with a slot of its own s
     const ends = board.traces.flatMap((trace) => [`${trace.points[0]}`, ...(trace.end ? [`${trace.points[trace.points.length - 1]}`] : [])]);
     assert.equal(new Set(ends).size, ends.length, `one wire per pin, ${where}`);
     for (const part of board.chips) assert.ok(pinsOf(part).length && pinsOf(part).every((pin) => ends.includes(pin)), `no bare pads, ${where}`);
-    const drives = typed(board, 'm2');
-    assert.equal(drives.length, 2, where);
-    assert.equal(board.cards.length, 2, where);
-    assert.deepEqual(board.cards.map((card) => checkDrive(board, card)), ['2280', '2280'], where);
-    // Numbered from the one nearest MKb<3, as on a real board; and no two slots alike.
-    const hero = board.chips.find((part) => part.hero);
-    const near = (part) => Math.hypot(centre(part)[0] - centre(hero)[0], centre(part)[1] - centre(hero)[1]);
-    assert.deepEqual([...drives].sort((a, b) => near(a) - near(b)).map((slot) => slot.label), ['M.2_1', 'M.2_2'], where);
-    const slots = board.chips.filter((part) => part.kind === 'slot');
-    assert.equal(new Set(slots.map((slot) => slot.label)).size, slots.length, where);
-    made += typed(board, 'pcie').length === 2 ? 1 : 0;
-    // The cards lie clear of each other, and in view.
-    const [a, b] = board.cards;
-    assert.ok(a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0, where);
-    for (const card of board.cards) assert.ok(card.x1 <= cols && card.y1 <= rows, `in view, ${where}`);
+    checkDrives(board, where, 3, '2280');
+    made += typed(board, 'pcie').length >= 2 ? 1 : 0;
   }
-  assert.ok(made >= 2, `two card slots on most (${made})`);
-  // A smaller screen keeps its one drive.
-  for (const [cols, rows] of [[256, 130], [192, 95]]) assert.equal(typed(planBoard(cols, rows, 40, SEED, { cols, rows }), 'm2').length, 1, `${cols}x${rows}`);
+  assert.ok(made >= 2, `more than one card slot on most (${made})`);
+});
+
+// The drives on one board: `count` of them, each checked (checkDrive) and of `size` if given,
+// numbered from the one nearest MKb<3 as on a real board, their cards clear of each other and
+// in view, and no two slots printed alike.
+function checkDrives(board, where, count, size = null) {
+  const drives = typed(board, 'm2');
+  assert.equal(drives.length, count, where);
+  assert.equal(board.cards.length, count, where);
+  for (const card of board.cards) {
+    const length = checkDrive(board, card);
+    if (size) assert.equal(length, size, where);
+    assert.ok(card.x1 <= board.cols && card.y1 <= board.rows, `in view, ${where}`);
+    for (const other of board.cards.filter((one) => one !== card)) assert.ok(card.x1 < other.x0 || other.x1 < card.x0 || card.y1 < other.y0 || other.y1 < card.y0, `cards apart, ${where}`);
+  }
+  const hero = board.chips.find((part) => part.hero);
+  const near = (part) => Math.hypot(centre(part)[0] - centre(hero)[0], centre(part)[1] - centre(hero)[1]);
+  const names = count > 1 ? Array.from({ length: count }, (_, i) => `M.2_${i + 1}`) : ['M.2'];
+  assert.deepEqual([...drives].sort((a, b) => near(a) - near(b)).map((slot) => slot.label), names, where);
+  const slots = board.chips.filter((part) => part.kind === 'slot');
+  assert.equal(new Set(slots.map((slot) => slot.label)).size, slots.length, where);
+}
+
+test('a 1440p screen has three drives too, and a 1080p one two where they fit, or one', () => {
+  for (const [cols, rows] of [[256, 130], [256, 144]]) {
+    for (let k = 1; k <= 3; k += 1) {
+      const board = { cols, rows, ...planBoard(cols, rows, 40, SEED * 20 + k, { cols, rows }) };
+      checkDrives(board, `${cols}x${rows}, seed ${SEED * 20 + k}`, 3);
+    }
+  }
+  const counts = { 1: 0, 2: 0 };
+  for (const board of [...desktops, ...edgeBoards.filter((one) => one.cols === 192)].filter((one) => ['desktop', 'server', 'control'].includes(one.kind))) {
+    const drives = typed(board, 'm2').length;
+    assert.ok(drives >= 1 && drives <= 2, `${drives}, ${board.where || 'desktop'}`);
+    counts[drives] += 1;
+    checkDrives({ ...board, cols: board.cols || 192, rows: board.rows || 95 }, board.where || 'desktop', drives);
+  }
+  assert.ok(counts[1] > 0, JSON.stringify(counts));
 });
 
 test('a slot\'s data goes out on its own pairs and comes back on the others', () => {
@@ -2224,9 +2251,11 @@ test('the board\'s sound has copper of its own, which only its chip\'s lines cro
     // The gap: two cells wide down both sides and behind the chip.
     const sides = jacks.flatMap((jack) => [uv([jack.x0, jack.y0])[1], uv([jack.x1, jack.y1])[1]]);
     const [near, far, back] = [Math.min(...sides), Math.max(...sides), uv([codec.x1, codec.y1])[0]];
+    // (On the board only: a bus that runs off the ports' edge beside the gap may end a cell
+    // past the edge level with it, where there is no board, and so no gap, to cross.)
     const inGap = (point) => {
       const [u, v] = uv(point);
-      if (u > back + 4 || v < near - 4 || v > far + 4) return false;
+      if (u < 0 || u > back + 4 || v < near - 4 || v > far + 4) return false;
       return u >= back + 3 || v <= near - 3 || v >= far + 3;
     };
     const over = board.traces.filter((t) => [t.points[0], ...walk(t.points).cells.map((cell) => cell.split(',').map(Number))].some(inGap));
@@ -2263,23 +2292,23 @@ test('a drive has a light beside its socket that is dark until the drive works',
   for (const board of [...desktops, ...edgeBoards]) {
     const { where = 'desktop' } = board;
     const lights = typed(board, 'led').filter((light) => light.driver && light.driver.type === 'm2');
-    assert.ok(lights.length <= 1, where);
-    if (!lights.length) continue;
-    const [light] = lights;
-    const slot = light.driver;
-    if (full.includes(board)) lit += 1;
-    const lead = board.traces.find((t) => t.end === light);
-    const [start] = board.traces.filter((t) => t.end === lead.chip);
-    assert.ok(start.chip === slot && lead.chip.type === 'res' && lead.chip.light === light, `off the socket, through its resistor, ${where}`);
-    assert.ok(slot.sides[0].pins.some((pin) => same(pin, start.points[0])) && !start.pair, `from a contact on the chip's side of it, ${where}`);
-    assert.ok(board.traces.find((t) => t.chip === light).via && Math.hypot((light.x0 + light.x1 - slot.x0 - slot.x1) / 2, (light.y0 + light.y1 - slot.y0 - slot.y1) / 2) < 18, `close by, ${where}`);
-    const leds = makeLeds(board.chips);
-    const led = leds.leds.find(({ part }) => part === light);
-    assert.equal(led.level, 0, `dark at rest, ${where}`);
-    leds.poke(board.traces.find((t) => t.end === slot).chip);
-    assert.equal(led.level, 0, 'its chip\'s other work is no news to it');
-    leds.poke(slot);
-    assert.equal(led.level, 1, 'data at the drive is');
+    assert.ok(new Set(lights.map((light) => light.driver)).size === lights.length, `one at most by each drive, ${where}`);
+    if (lights.length && full.includes(board)) lit += 1;
+    for (const light of lights) {
+      const slot = light.driver;
+      const lead = board.traces.find((t) => t.end === light);
+      const [start] = board.traces.filter((t) => t.end === lead.chip);
+      assert.ok(start.chip === slot && lead.chip.type === 'res' && lead.chip.light === light, `off the socket, through its resistor, ${where}`);
+      assert.ok(slot.sides[0].pins.some((pin) => same(pin, start.points[0])) && !start.pair, `from a contact on the chip's side of it, ${where}`);
+      assert.ok(board.traces.find((t) => t.chip === light).via && Math.hypot((light.x0 + light.x1 - slot.x0 - slot.x1) / 2, (light.y0 + light.y1 - slot.y0 - slot.y1) / 2) < 18, `close by, ${where}`);
+      const leds = makeLeds(board.chips);
+      const led = leds.leds.find(({ part }) => part === light);
+      assert.equal(led.level, 0, `dark at rest, ${where}`);
+      leds.poke(board.traces.find((t) => t.end === slot).chip);
+      assert.equal(led.level, 0, 'its chip\'s other work is no news to it');
+      leds.poke(slot);
+      assert.equal(led.level, 1, 'data at the drive is');
+    }
   }
   assert.ok(lit >= full.length * 0.7, `on most full-size boards (${lit} of ${full.length})`);
 });
