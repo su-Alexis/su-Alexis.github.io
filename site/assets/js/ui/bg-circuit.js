@@ -28,6 +28,9 @@ const random = () => Math.random();
 
 const AREA_PER_PART = 75000; // px^2 of board per main part
 const MIN_PARTS = 3;
+// The most, up to a 1440p screen. Past that it grows with the screen (grown), as at 40 a 4K
+// board had no more big chips than a 1440p one on 2.25 times the room, and looked thin
+// (owner request, December 27, 2026: the board could be filled out better at 4K).
 const MAX_PARTS = 40;
 const MAX_PULSES = 240; // data on the nets
 const MAX_AMBIENT = 110; // pulses on stubs, resistors and escaping buses at once
@@ -3061,7 +3064,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         boardW = Math.max(width, screen.width || 0);
         boardH = Math.max(height, screen.height || 0);
         boardRatio = Math.min(window.devicePixelRatio || 1, 2);
-        const count = Math.max(MIN_PARTS, Math.min(MAX_PARTS, Math.round((boardW * boardH) / AREA_PER_PART)));
+        const count = Math.max(MIN_PARTS, Math.min(grown(MAX_PARTS, boardW * boardH), Math.round((boardW * boardH) / AREA_PER_PART)));
         const session = sessionSeed();
         seed = session.seed;
         const plan = planBoard(Math.ceil(boardW / CELL), Math.ceil(boardH / CELL), count, seed, { cols: Math.ceil(width / CELL), rows: Math.ceil(height / CELL) });

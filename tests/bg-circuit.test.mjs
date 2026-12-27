@@ -1225,8 +1225,30 @@ test('an M.2 slot has a drive in it, whose controller takes what is sent and has
 test('a 4K screen has two drives, both full-sized, each with a slot of its own size beside it', () => {
   let made = 0;
   for (const [cols, rows, seed] of [[384, 203, SEED * 10 + 1], [307, 164, SEED * 10 + 2], [384, 216, SEED * 10 + 3]]) {
-    const board = planBoard(cols, rows, 40, seed, { cols, rows });
+    // As many main parts as the page asks for there (MAX_PARTS in ui/bg-circuit.js grows past 1440p).
+    const px = cols * rows * 100;
+    const board = planBoard(cols, rows, Math.min(Math.round(40 * px / (2560 * 1440)), Math.round(px / 75000)), seed, { cols, rows });
     const where = `${cols}x${rows}, seed ${seed}`;
+    // Every rule a smaller board keeps, on all of that.
+    const lacks = EVERY.filter((what) => !board.chips.some((part) => part.label === what || part.type === what || part.kind === what || part[what]));
+    assert.deepEqual(lacks, [], where);
+    assert.ok(heartIsOpen(board), `open round MKb<3, ${where}`);
+    const seen = new Set();
+    const crossed = new Set();
+    for (const trace of board.traces) {
+      const { cells, crossings } = walk(trace.points);
+      for (const cell of cells) {
+        assert.ok(!seen.has(cell), `point ${cell} used twice, ${where}`);
+        seen.add(cell);
+      }
+      for (const crossing of crossings) {
+        assert.ok(!crossed.has(crossing), `diagonals cross at ${crossing}, ${where}`);
+        crossed.add(crossing);
+      }
+    }
+    const ends = board.traces.flatMap((trace) => [`${trace.points[0]}`, ...(trace.end ? [`${trace.points[trace.points.length - 1]}`] : [])]);
+    assert.equal(new Set(ends).size, ends.length, `one wire per pin, ${where}`);
+    for (const part of board.chips) assert.ok(pinsOf(part).length && pinsOf(part).every((pin) => ends.includes(pin)), `no bare pads, ${where}`);
     const drives = typed(board, 'm2');
     assert.equal(drives.length, 2, where);
     assert.equal(board.cards.length, 2, where);
