@@ -1,7 +1,7 @@
 // Frame logic for the decrypting [ ACTIVE ] tags (ui/status-scramble.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { frameAt, cycleTicks, parseTag } from '../site/assets/js/ui/status-scramble.js';
+import { frameAt, cycleTicks, parseTag, NAME_TIMING } from '../site/assets/js/ui/status-scramble.js';
 
 test('tag text parses to the bare word; anything else is left alone', () => {
   assert.equal(parseTag('[ ACTIVE ]'), 'ACTIVE');
@@ -44,5 +44,35 @@ test('the decrypted prefix is always the real word, and only that', () => {
   for (let t = 0; t < cycleTicks(WORD.length); t += 1) {
     const f = frameAt(WORD, t, fixed);
     assert.ok(WORD.startsWith(f.done), `tick ${t}`);
+  }
+});
+
+// The home page's name runs the same loop on its own clock (owner pick, December 27, 2026).
+const NAME = 'Alexis Pontious';
+const opening = NAME_TIMING.hold + NAME.length * NAME_TIMING.step; // where the name's clock starts
+
+test('the name holds for 42 seconds of 60 ms ticks between passes', () => {
+  assert.equal(NAME_TIMING.hold * 60, 42000);
+  assert.deepEqual(frameAt(NAME, 0, fixed, NAME_TIMING), { done: NAME, head: '', rest: '' });
+});
+
+test('the name opens on the churn, then decrypts left to right to the readable name', () => {
+  assert.equal(frameAt(NAME, opening, fixed, NAME_TIMING).done, '');
+  const end = opening + NAME_TIMING.churn + NAME.length * NAME_TIMING.step;
+  let last = -1;
+  for (let t = opening + NAME_TIMING.churn; t < end; t += 1) {
+    const f = frameAt(NAME, t, fixed, NAME_TIMING);
+    assert.ok(NAME.startsWith(f.done), `tick ${t}`);
+    assert.ok(f.done.length > last, `tick ${t}`);
+    last = f.done.length;
+  }
+  assert.deepEqual(frameAt(NAME, end, fixed, NAME_TIMING), { done: NAME, head: '', rest: '' });
+});
+
+test('the name keeps its length and its space in every frame', () => {
+  for (let t = 0; t < cycleTicks(NAME.length, NAME_TIMING); t += 1) {
+    const text = join(frameAt(NAME, t, fixed, NAME_TIMING));
+    assert.equal(text.length, NAME.length, `tick ${t}`);
+    assert.equal(text[6], ' ', `tick ${t}`);
   }
 });
