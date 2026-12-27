@@ -97,7 +97,7 @@ function fix(world) {
   world.run('mail01', 'sudo doveadm move -A Quarantine mailbox INBOX from it-desk@c0rp.example');
   world.run('mail01', "sudo sed -i '$a c0rp.example REJECT' /etc/postfix/sender_access");
   world.run('mail01', 'sudo postmap /etc/postfix/sender_access');
-  world.run('router01', "sed -i '$a address=/c0rp.example/' /etc/dnsmasq.conf");
+  world.run('router01', "sed -i '$a local=/c0rp.example/' /etc/dnsmasq.conf");
   world.run('router01', 'service dnsmasq restart');
   world.run('mail01', 'sudo doveadm sieve delete -a -u analyst sync');
   world.run('mail01', 'sudo passwd -l analyst');
@@ -152,7 +152,7 @@ test('a fix that is not live yet does not count, and the replay shows why', () =
   const world = lab();
   // The blocklist edited but the map not rebuilt, and dnsmasq not restarted.
   world.run('mail01', "sudo sed -i '$a c0rp.example REJECT' /etc/postfix/sender_access");
-  world.run('router01', "sed -i '$a address=/c0rp.example/' /etc/dnsmasq.conf");
+  world.run('router01', "sed -i '$a local=/c0rp.example/' /etc/dnsmasq.conf");
   assert.equal(world.has('block'), false);
   assert.equal(stateOf('mail01', world.scenario).senderBlock, 'off');
   // The resend still gets through, so the replay step does not tick.

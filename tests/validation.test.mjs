@@ -14,7 +14,8 @@ test('commands: trims, lowercases the name, keeps argument case', () => {
 test('commands: rejects oversized input before any processing', () => {
   assert.equal(parseCommand('a'.repeat(LIMITS.commandRaw + 1)).reason, 'too-long');
   assert.equal(parseCommand('ls'.padEnd(LIMITS.commandRaw, ' ')).ok, true); // exactly at the limit
-  assert.equal(parseCommand('a'.repeat(33)).reason, 'invalid-command'); // command names are short
+  assert.equal(parseCommand('a'.repeat(41)).reason, 'invalid-command'); // command names are short (40 at most)
+  assert.equal(parseCommand('set-addefaultdomainpasswordpolicy').ok, true); // the longest simulated cmdlet
 });
 
 test('commands: rejects control characters, tabs and pasted newlines', () => {

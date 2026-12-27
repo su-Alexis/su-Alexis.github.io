@@ -376,7 +376,7 @@ export function curl(guest, args) {
 // The queries the missions care about are logged by router01's dnsmasq: target router01,
 // contact { service: 'dns', method: record type, path: name } (data/scenarios/router01.js).
 // Once router01's dnsmasq runs with the sinkhole (its dns fixture), c0rp.example names
-// answer NXDOMAIN, as dnsmasq's address=/c0rp.example/ does. The name was asked for and is
+// answer NXDOMAIN, as dnsmasq's local=/c0rp.example/ does. The name was asked for and is
 // one the lab knows, so the answer may name it.
 const RESOLVER = VMS.find((vm) => vm.id === 'router01');
 const TYPE_FLAGS = Object.freeze(['-type=mx', '-query=mx', '-q=mx']);

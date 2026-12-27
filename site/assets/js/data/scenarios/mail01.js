@@ -63,18 +63,18 @@ export const MAIL01 = Object.freeze({
     Object.freeze({
       id: 'imap-login-refused', service: 'imap', accounts: 'existing', state: Object.freeze({ account: 'locked' }),
       file: MAIL_LOG,
-      line: 'Oct 11 {time} mail01 dovecot: imap-login: Disconnected: Connection closed (auth failed, 1 attempts in 2 secs): user=<{user}>, method=PLAIN, rip={ip}, lip=198.51.100.45, TLS',
+      line: 'Oct 11 {time} mail01 dovecot: imap-login: Disconnected: Connection closed (auth failed, 1 attempts in 2 secs): user=<{user}>, method=PLAIN, rip={ip}, lip=198.51.100.45, TLS, session=<Zq81Kd0b>',
     }),
-    // PH-R6: a mail filter stored and switched on over ManageSieve. The log says that a
-    // script was stored, not what it does: `doveadm sieve get` shows that.
+    // PH-R6: a mail filter uploaded over ManageSieve. Dovecot logs the ManageSieve sign-in
+    // and its logout, not the script itself (realism review, December 27, 2026): a sign-in
+    // to the filter service from an outside address is the clue, and `doveadm sieve list`
+    // and `get` show what was stored.
     Object.freeze({
       id: 'rule-added', service: 'sieve', action: 'rule-add', accounts: 'existing', state: Object.freeze({ account: 'active' }),
       file: MAIL_LOG,
       line: [
         'Oct 11 {time} mail01 dovecot: managesieve-login: Login: user=<{user}>, method=PLAIN, rip={ip}, lip=198.51.100.45, mpid=4412, TLS, session=<Hq3n0bQ2>',
-        'Oct 11 {time} mail01 dovecot: managesieve({user})<4412><Hq3n0bQ2>: sieve: stored script "sync"',
-        'Oct 11 {time} mail01 dovecot: managesieve({user})<4412><Hq3n0bQ2>: sieve: activated script "sync"',
-        'Oct 11 {time} mail01 dovecot: managesieve({user})<4412><Hq3n0bQ2>: Disconnected: Logged out',
+        'Oct 11 {time} mail01 dovecot: managesieve({user})<4412><Hq3n0bQ2>: Disconnected: Logged out bytes=318/912',
       ].join('\n'),
     }),
   ]),

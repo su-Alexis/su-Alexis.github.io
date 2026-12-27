@@ -124,6 +124,9 @@ export const MESSAGES = Object.freeze([
       'Received: from mail.c0rp.example (unknown [{ip}])',
       '        by mail01.corp.example (Postfix) with ESMTPS id 4F2A91C0',
       '        for <analyst@corp.example>; 11 Oct 2026 {time} +0000',
+      // policyd-spf prepends this as it checks (the same line mail.log shows).
+      'Received-SPF: Pass (mailfrom) identity=mailfrom; client-ip={ip}; helo=mail.c0rp.example;',
+      '        envelope-from=<it-desk@c0rp.example>; receiver=<analyst@corp.example>',
       'Authentication-Results: mail01.corp.example;',
       "        spf=pass (c0rp.example: {ip} is authorized to use 'it-desk@c0rp.example') smtp.mailfrom=it-desk@c0rp.example;",
       '        dkim=none (message not signed);',
