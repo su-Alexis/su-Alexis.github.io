@@ -120,6 +120,7 @@ assets/js/ui/guest-desktop.js
 assets/js/ui/guest-browser.js
 assets/js/ui/guest-editor.js
 assets/js/ui/guest-mail.js
+assets/js/ui/guest-eventviewer.js
 assets/js/features/lab-web.js
 assets/js/data/lab-web.js
 assets/js/features/mission-engine.js

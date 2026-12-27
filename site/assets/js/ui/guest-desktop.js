@@ -12,7 +12,8 @@
 //     start menu and a clock. Apps: PowerShell, File Explorer, Notepad, Recycle Bin, Tickets
 //     and Lookout (mail, ws01 only; ui/guest-mail.js) where they apply, and the browsers
 //     from ui/guest-browser.js: Firecat and Exploredge (the server has Exploredge only, as
-//     Winbows Server 2022 does).
+//     Winbows Server 2022 does). The server (dc01) adds Server Manager and Event Viewer
+//     (its Security log, where it keeps one; ui/guest-eventviewer.js).
 //   - ParrotOS: a GRUB menu that counts down, the Parrot splash, a login greeter typing
 //     the password, then a MATE-style desktop: a top panel with Applications / Places /
 //     System menus and a clock, a bottom window list, desktop icons. Apps: Terminal,
@@ -38,6 +39,9 @@ import { createEditor } from './guest-editor.js';
 // Mail (Gone phishing, #1046, December 26, 2026): Lookout on ws01, Mail on ubuntu-blue.
 import { mailApp } from './guest-mail.js';
 import { hasMailbox } from '../features/mail.js';
+// Event Viewer (Spray and pray, #1047, December 26, 2026): dc01's Security log.
+import { eventViewerApp } from './guest-eventviewer.js';
+import { hasEventLog } from '../features/winevents.js';
 import { missionsFor, missionView, checkReport, askView, checkAsk, waitingOn } from '../features/mission-engine.js';
 import { missionFlags, scenarioFlags, onProgress } from './lab-progress.js';
 
@@ -1345,8 +1349,11 @@ export function mountWinbowsDesktop({ vm, guest, consoleNode, resumed = false, r
 
   // Lookout (ui/guest-mail.js): only on a machine with a mailbox (ws01, not the server).
   const openMail = hasMailbox(vm.id) ? mailApp({ vm, windows, life, onEvent, flavor: 'winbows' }) : null;
+  // Event Viewer (ui/guest-eventviewer.js): only on a machine with an event log (dc01).
+  const openEventViewer = hasEventLog(vm.id) ? eventViewerApp({ vm, windows, life, onEvent }) : null;
   const ICONS = [
     ...(server ? [{ id: 'servermanager', label: 'Server Manager', glyph: 'SM', open: openServerManager }] : []),
+    ...(openEventViewer ? [{ id: 'eventvwr', label: 'Event Viewer', glyph: '', open: openEventViewer }] : []),
     { id: 'powershell', label: 'PowerShell', glyph: '>_', open: openPowerShell },
     { id: 'explorer', label: 'File Explorer', glyph: '[=]', open: () => openExplorer() },
     { id: 'notepad', label: 'Notepad', glyph: '', open: () => openNotepad() },

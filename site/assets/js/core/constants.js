@@ -16,6 +16,11 @@ export const LIMITS = Object.freeze({
   terminalHistory: 50,
   storageCodeUnits: 32768,
   storageBytes: 32768,
+  // Event Viewer's Event IDs filter (ui/guest-eventviewer.js, Spray and pray, December 26,
+  // 2026): raw length, how many IDs, and digits per ID.
+  eventFilterRaw: 64,
+  eventFilterIds: 10,
+  eventFilterDigits: 5,
 });
 
 // Presentation layers. Unlock state controls presentation only, never authorization.
