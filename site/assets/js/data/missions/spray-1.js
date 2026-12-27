@@ -10,12 +10,19 @@
 // addresses (doctrine section 3). The spray finds svc-backup, a forgotten service account
 // with a guessable password; the lab never shows, keeps or asks for any password.
 //
-// Built in stages (December 26, 2026). Stage 1: dc01's trail (data/scenarios/dc01.js,
-// features/winevents.js), the acts, Act 1's scope step and Act 2's first step.
+// Built in stages (December 26, 2026): dc01's trail (stage 1; data/scenarios/dc01.js,
+// features/winevents.js), Event Viewer (2), the blue PowerShell tools (3;
+// features/ad-tools.js), Act 2 and the finale (4), and Act 1 with the spray tool (5).
 
 const RED_HOME = 'home/operator';
 // The client's in-scope accounts, as the rules of engagement list them.
 const IN_SCOPE = Object.freeze(['analyst', 'mchen', 'ldavis', 'jokafor', 'rsilva', 'pnovak', 'tahmed', 'kberg', 'svc-backup']);
+// The finale: what must hold on dc01 for the ticket to close.
+const FIXED = Object.freeze({ dc01: Object.freeze({ svcPassword: 'reset', svcExpiry: 'expires', pwLength: 'long', lockout: 'on' }) });
+const q = (question) => Object.freeze(question);
+const opt = (value, label) => Object.freeze({ value, label });
+// dc01's domain accounts as answer choices (the lab-wide 'accounts' list is the VMs' users).
+const DOMAIN_ACCOUNTS = Object.freeze([...IN_SCOPE, 'Administrator'].map((name) => opt(name, name)));
 
 export const SPRAY_1 = Object.freeze({
   id: 'spray-1',
@@ -65,16 +72,204 @@ export const SPRAY_1 = Object.freeze({
       ]),
     }),
     // ---------- Act 2: blue, on dc01 ----------
+    // Investigation: each step's questions open once its evidence has been looked at
+    // (Event Viewer or PowerShell), with answers worked out from the trail. Any order.
     Object.freeze({
       id: 'failures',
       act: 'blue',
       text: "Find the failed sign-ins in dc01's Security log.",
-      // Either view of the log filtered for 4771: Get-WinEvent (its read) or Event Viewer.
+      // Either view of the log filtered for 4771: Get-WinEvent or Get-EventLog (their read)
+      // or Event Viewer's filter.
       when: Object.freeze({ reads: Object.freeze(['eventlog/security/4771']), opened: Object.freeze(['eventlog/security/4771']) }),
+      ask: Object.freeze({
+        questions: Object.freeze([
+          q({
+            id: 'how-many',
+            prompt: 'How many different accounts failed?',
+            options: Object.freeze([opt('one', 'One account, many times'), opt('eight', 'Eight accounts, once each'), opt('all', 'Every account in the domain, many times')]),
+            answer: Object.freeze({ fixed: Object.freeze(['eight']) }),
+          }),
+          q({
+            id: 'source',
+            prompt: 'Which address did the failures come from?',
+            multiple: true,
+            options: 'addresses',
+            answer: Object.freeze({ seatsOf: Object.freeze(['kerb-fail']), field: 'ip' }),
+          }),
+          q({
+            id: 'kind',
+            prompt: 'What does that pattern look like?',
+            options: Object.freeze([opt('spray', 'A password spray: one guess at each of many accounts'), opt('brute', 'Brute force: many guesses at one account'), opt('typo', 'Staff mistyping their own passwords')]),
+            answer: Object.freeze({ fixed: Object.freeze(['spray']) }),
+          }),
+        ]),
+      }),
       hints: Object.freeze([
         'Failed Kerberos sign-ins are event 4771 in the Security log.',
-        'Event Viewer: Windows Logs > Security, then Filter Current Log by Event ID. Or Get-WinEvent in PowerShell.',
-        'Open Event Viewer and filter the Security log for 4771.',
+        'Event Viewer: Windows Logs > Security, then Filter Current Log with 4771. Or Get-WinEvent in PowerShell with an XPath filter.',
+        'In PowerShell: Get-WinEvent -LogName Security -FilterXPath "*[System[EventID=4771]]", then answer in Tickets.',
+      ]),
+    }),
+    Object.freeze({
+      id: 'success',
+      act: 'blue',
+      text: 'Find what came next from the same address: an account that got in.',
+      when: Object.freeze({ reads: Object.freeze(['eventlog/security/4768', 'eventlog/security/4624']), opened: Object.freeze(['eventlog/security/4768', 'eventlog/security/4624']) }),
+      ask: Object.freeze({
+        questions: Object.freeze([
+          q({
+            id: 'account',
+            prompt: 'Which account was given a ticket from that address?',
+            options: DOMAIN_ACCOUNTS,
+            answer: Object.freeze({ accountsOf: Object.freeze(['kerb-ok']) }),
+          }),
+          q({
+            id: 'used',
+            prompt: 'Was that account then used to sign in over the network?',
+            options: Object.freeze([opt('yes', 'Yes: a type 3 logon from the same address'), opt('no', 'No: it only got a ticket')]),
+            answer: Object.freeze({ fixed: Object.freeze(['yes']) }),
+          }),
+        ]),
+      }),
+      hints: Object.freeze([
+        'A Kerberos ticket granted is event 4768; a network sign-in is 4624 with logon type 3.',
+        'Filter the Security log for 4768, then 4624, and look for the spray\'s address.',
+        'In PowerShell: Get-WinEvent -LogName Security -FilterXPath "*[System[EventID=4768]]", then answer in Tickets.',
+      ]),
+    }),
+    Object.freeze({
+      id: 'account',
+      act: 'blue',
+      text: 'Look the account up in Active Directory.',
+      when: Object.freeze({ match: 'all', reads: Object.freeze(['ad/user/svc-backup']) }),
+      ask: Object.freeze({
+        questions: Object.freeze([
+          q({
+            id: 'what',
+            prompt: 'What kind of account is svc-backup?',
+            options: Object.freeze([opt('service', 'A service account for a scheduled job'), opt('person', "A member of staff's own account"), opt('admin', 'A Domain Admin')]),
+            answer: Object.freeze({ fixed: Object.freeze(['service']) }),
+          }),
+          q({
+            id: 'why',
+            prompt: 'What made its password guessable?',
+            options: Object.freeze([
+              opt('stale', 'It was set in 2019, never expires, and nobody watches the account'),
+              opt('mfa', 'Multi-factor sign-in was turned on'),
+              opt('nothing', 'Nothing: the guess was luck'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['stale']) }),
+          }),
+        ]),
+      }),
+      hints: Object.freeze([
+        'Accounts that nobody signs in to by hand are the ones nobody notices.',
+        'Get-ADUser shows an account; -Properties adds PasswordLastSet, PasswordNeverExpires and Description.',
+        'In PowerShell: Get-ADUser svc-backup -Properties *, then answer in Tickets.',
+      ]),
+    }),
+    Object.freeze({
+      id: 'preserve',
+      act: 'blue',
+      text: 'Before changing anything, export the Security log into an evidence folder.',
+      when: Object.freeze({
+        match: 'all',
+        preserved: Object.freeze({
+          dir: 'Users/{user}/evidence',
+          holds: Object.freeze([
+            Object.freeze({ vm: 'dc01', kind: 'kerb-fail' }),
+            Object.freeze({ vm: 'dc01', kind: 'kerb-ok' }),
+            Object.freeze({ vm: 'dc01', kind: 'logon-net' }),
+          ]),
+        }),
+      }),
+      hints: Object.freeze([
+        'Keep the events that show the spray, the hit and the sign-in before you change anything.',
+        'Make a folder in your user folder, then export the Security log into it with wevtutil. The log keeps its events, so an export taken later still holds them.',
+        'In PowerShell: mkdir evidence, then wevtutil epl Security C:\\Users\\Administrator\\evidence\\security.evtx',
+      ]),
+    }),
+    // The finale: the fixes, checked live on dc01, then the spray replayed.
+    Object.freeze({
+      id: 'contain',
+      act: 'blue',
+      text: "Contain svc-backup: reset its password and make it expire.",
+      when: Object.freeze({ match: 'all', labStates: Object.freeze({ dc01: Object.freeze({ svcPassword: 'reset', svcExpiry: 'expires' }) }) }),
+      hints: Object.freeze([
+        'A guessed password stays good until it is changed, and a password that never expires never gets changed.',
+        'Set-ADAccountPassword -Reset sets a new one (the lab picks a long random password); Set-ADUser turns off PasswordNeverExpires.',
+        'In PowerShell: Set-ADAccountPassword -Identity svc-backup -Reset, then Set-ADUser -Identity svc-backup -PasswordNeverExpires $false',
+      ]),
+    }),
+    Object.freeze({
+      id: 'policy',
+      act: 'blue',
+      text: 'Raise the bar for every account: longer passwords and a lockout threshold.',
+      when: Object.freeze({ match: 'all', labStates: Object.freeze({ dc01: Object.freeze({ pwLength: 'long', lockout: 'on' }) }) }),
+      hints: Object.freeze([
+        'A long minimum length makes seasonal guesses useless; a lockout threshold stops repeated guessing at one account.',
+        'net accounts shows the domain policy; /minpwlen and /lockoutthreshold set it (14 or more, and 10 or fewer).',
+        'In PowerShell: net accounts /minpwlen:14 /lockoutthreshold:10 /domain',
+      ]),
+    }),
+    Object.freeze({
+      id: 'replay',
+      act: 'blue',
+      text: 'Replay the spray from parrot01 and see it find nothing, then answer the closing questions.',
+      // The closing questions come last; an early replay is remembered.
+      dependsOn: Object.freeze(['preserve', 'contain', 'policy']),
+      when: Object.freeze({ match: 'all', seats: Object.freeze(['parrot01']), evidence: Object.freeze(['e-dc01-kerb-fail-after-svc-backup-parrot01']) }),
+      ask: Object.freeze({
+        questions: Object.freeze([
+          q({
+            id: 'source',
+            prompt: 'Which lab machine was the observed source of the spray?',
+            multiple: true,
+            options: 'vms',
+            answer: Object.freeze({ seatsOf: Object.freeze(['kerb-fail']), field: 'vm' }),
+          }),
+          q({
+            id: 'lockout',
+            prompt: 'Would the new lockout threshold alone have stopped this spray?',
+            options: Object.freeze([
+              opt('no', 'No: one guess per account never reaches a threshold of 10; the reset and the longer passwords stop it'),
+              opt('yes', 'Yes: the spray would lock every account it tried'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['no']) }),
+          }),
+          q({
+            id: 'actions',
+            prompt: 'What did you do? Choose everything you did.',
+            multiple: true,
+            options: Object.freeze([
+              opt('preserved', 'Exported the Security log before changing anything'),
+              opt('reset', "Reset svc-backup's password and made it expire"),
+              opt('policy', 'Required 14-character passwords and set a lockout threshold'),
+              opt('replayed', 'Replayed the spray from parrot01 and saw it fail'),
+              opt('disabled', 'Disabled every account in the domain'),
+              opt('blocked', 'Blocked parrot01 at dc01\'s firewall'),
+            ]),
+            answer: Object.freeze({
+              fixed: Object.freeze(['preserved', 'reset', 'policy', 'replayed']),
+              addIfDenied: Object.freeze({ value: 'blocked', seatOf: Object.freeze(['kerb-fail']) }),
+            }),
+          }),
+          q({
+            id: 'shows',
+            prompt: 'The replay found nothing. What does that show?',
+            options: Object.freeze([
+              opt('these', 'This spray no longer works against these accounts'),
+              opt('safe', 'No Corp password can ever be guessed'),
+              opt('nothing', 'Nothing at all'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['these']) }),
+          }),
+        ]),
+      }),
+      hints: Object.freeze([
+        'Test a fix the same way the attack was made.',
+        'On parrot01, run the same spray as in Act 1. If it times out, a firewall rule on dc01 is dropping it: remove it first so the test is real.',
+        'On parrot01: drizzle spray dc01.corp.example (and on dc01, if needed: netsh advfirewall firewall delete rule name=all remoteip=198.51.100.10), then answer in Tickets on dc01.',
       ]),
     }),
   ]),
@@ -120,6 +315,8 @@ export const SPRAY_1 = Object.freeze({
       }),
     ]),
   }),
+  // Finished only while every fix still holds.
+  completeWhen: Object.freeze({ states: FIXED }),
   reward: Object.freeze({ unlock: 'cam01' }),
   closing: "Resolved: the spray is understood, svc-backup's password is reset and now expires, the domain demands longer passwords and locks out repeated guesses, and the same spray replayed now finds nothing. cam01 is unlocked.",
 });

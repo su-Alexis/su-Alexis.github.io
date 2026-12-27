@@ -412,7 +412,9 @@ function answerFor(mission, spec, scenario, desk) {
   }
   const answer = [...list(spec.fixed)];
   const deny = spec.addIfDenied;
-  if (deny && seatsOf(mission, deny.seatOf, scenario, desk).some((id) => blocked(mission.scenario, id, scenario))) answer.push(deny.value);
+  // The firewall's machine: deny.vm, else the mission's (first) scenario machine.
+  const wall = deny && (deny.vm || machinesOf(mission)[0]);
+  if (deny && seatsOf(mission, deny.seatOf, scenario, desk).some((id) => blocked(wall, id, scenario))) answer.push(deny.value);
   return answer;
 }
 

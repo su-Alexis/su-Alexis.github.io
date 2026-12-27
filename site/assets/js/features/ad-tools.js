@@ -231,6 +231,29 @@ export function newNetFirewallRule(g, args) {
   ].map(out), effects: [{ vm: 'dc01', fixture: rule.fixture.id, value: 'on' }] };
 }
 
+// netsh advfirewall firewall add rule name=<text> dir=in action=block remoteip=<address>,
+// and delete rule name=all remoteip=<address>: the classic way to add and remove the same
+// block (the removal is how a visitor who blocked parrot01 too early lets the replay
+// through again). The rule's name is free text: compared with nothing, never kept.
+export function netsh(g, args) {
+  const base = { target: g.vm.id };
+  const words = args.map(lower);
+  const usage = { ...base, lines: [err('Usage (simulated): netsh advfirewall firewall add rule name=<name> dir=in action=block remoteip=<address>'), err('                   netsh advfirewall firewall delete rule name=all remoteip=<address>')], echo: null, failed: true, reason: 'invalid' };
+  if (words[0] !== 'advfirewall' || words[1] !== 'firewall' || words[3] !== 'rule' || !['add', 'delete'].includes(words[2])) return usage;
+  const opts = new Map(words.slice(4).map((word) => { const at = word.indexOf('='); return at > 0 ? [word.slice(0, at), word.slice(at + 1)] : [word, '']; }));
+  const address = opts.get('remoteip') || '';
+  const rule = firewallRules('dc01').find((entry) => entry.seat && entry.seat.ip === address);
+  if (!rule || !opts.has('name')) return usage;
+  if (words[2] === 'add') {
+    if (opts.get('dir') !== 'in' || opts.get('action') !== 'block' || opts.size !== 4) return usage;
+    return { ...base, echo: `netsh advfirewall firewall add rule name=(not kept) dir=in action=block remoteip=${address}`, lines: [out('Ok.')], effects: [{ vm: 'dc01', fixture: rule.fixture.id, value: 'on' }] };
+  }
+  if (opts.get('name') !== 'all' || opts.size !== 2) return usage;
+  const on = stateOf('dc01', flagsOf(g))[rule.fixture.id] === 'on';
+  if (!on) return { ...base, echo: `netsh advfirewall firewall delete rule name=all remoteip=${address}`, lines: [out('No rules match the specified criteria.')] };
+  return { ...base, echo: `netsh advfirewall firewall delete rule name=all remoteip=${address}`, lines: [out(''), out('Deleted 1 rule(s).'), out('Ok.')], effects: [{ vm: 'dc01', fixture: rule.fixture.id, value: 'off' }] };
+}
+
 // Which cmdlets these are (lowercase, as the PowerShell table keys them).
 export const AD_TOOLS = Object.freeze({
   'get-winevent': getWinEvent,
@@ -240,4 +263,5 @@ export const AD_TOOLS = Object.freeze({
   'set-aduser': setADUser,
   net: netAccounts,
   'new-netfirewallrule': newNetFirewallRule,
+  netsh,
 });

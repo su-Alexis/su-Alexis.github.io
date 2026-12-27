@@ -762,6 +762,7 @@ const POWERSHELL_HELP = Object.freeze({
   'set-aduser': { usage: 'Set-ADUser -Identity <account> -PasswordNeverExpires $false', about: "Change an account's settings.", onVm: 'dc01' },
   net: { usage: 'net accounts [/minpwlen:N] [/lockoutthreshold:N] [/domain]', about: "Show or set the domain's password policy.", onVm: 'dc01' },
   'new-netfirewallrule': { usage: 'New-NetFirewallRule -DisplayName <name> -RemoteAddress <address> -Action Block', about: 'Block a lab machine at this server (inbound).', onVm: 'dc01' },
+  netsh: { usage: 'netsh advfirewall firewall add|delete rule ...', about: 'Add a block rule, or delete name=all rules for an address (netsh ? for the forms).', onVm: 'dc01' },
   help: { usage: 'help [command]', about: 'List the commands on this computer, or explain one.', aliases: 'Get-Help, ?' },
   exit: { usage: 'exit', about: 'Close the session.' },
 });
