@@ -1280,12 +1280,26 @@ function checkDrives(board, where, count, size = null) {
   assert.equal(new Set(slots.map((slot) => slot.label)).size, slots.length, where);
 }
 
-test('a 1440p screen has three drives too, and a 1080p one two where they fit, or one', () => {
+// And then (December 27, 2026) "make sure the 2k m.2s are also full sized and that the 1k is also
+// full sized we don't want the short sized m.2s": full-sized from a whole 1080p screen up (the
+// wallpaper's, or a browser's full-screen), where they fit. In an ordinary 1080p window (192 by
+// 95) one only fitted at the cost of a drive missing from one board in fifteen, so the shorter
+// ones stay there and below.
+test('a 1440p screen has three full-sized drives too, a whole 1080p screen one or two, and a 1080p window one or two shorter ones', () => {
   for (const [cols, rows] of [[256, 130], [256, 144]]) {
     for (let k = 1; k <= 3; k += 1) {
-      const board = { cols, rows, ...planBoard(cols, rows, 40, SEED * 20 + k, { cols, rows }) };
-      checkDrives(board, `${cols}x${rows}, seed ${SEED * 20 + k}`, 3);
+      const board = { cols, rows, ...planBoard(cols, 144, 40, SEED * 20 + k, { cols, rows }) };
+      checkDrives(board, `${cols}x${rows}, seed ${SEED * 20 + k}`, 3, '2280');
     }
+  }
+  for (const [rows, k] of [[108, 1], [108, 2], [104, 3]]) {
+    const board = { cols: 192, rows, ...planBoard(192, 108, 28, SEED * 30 + k, { cols: 192, rows }) };
+    const where = `192x${rows}, seed ${SEED * 30 + k}`;
+    const lacks = EVERY.filter((what) => !board.chips.some((part) => part.label === what || part.type === what || part.kind === what || part[what]));
+    assert.deepEqual(lacks, [], where);
+    const drives = typed(board, 'm2').length;
+    assert.ok(drives >= 1 && drives <= 2, `${drives}, ${where}`);
+    checkDrives(board, where, drives, '2280');
   }
   const counts = { 1: 0, 2: 0 };
   for (const board of [...desktops, ...edgeBoards.filter((one) => one.cols === 192)].filter((one) => ['desktop', 'server', 'control'].includes(one.kind))) {

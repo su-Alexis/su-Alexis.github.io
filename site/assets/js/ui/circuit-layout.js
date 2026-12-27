@@ -57,7 +57,7 @@ import {
   REGULATOR_COILS, RAILS, REGULATOR_PITCH, REGULATOR_LONG, TWO_COLUMNS, FOLD_LEAST, LANE_FOLD,
   MEMORY_HOSTS, SERIES_SHARE, BEADS, PLATE, PLATE_AT, PLATE_MARGIN, PORTS, PORT_WIDTH, PORTS_REST,
   PAIR_PITCH, SLOTS, SLOT_DEEP, SLOT_KEY, CARD_DEEP, SUPPLY_CONTACTS, VRAM, DRIVE_ROOM, SLOT_HOSTS,
-  CARDS, FULL_DRIVES, DRIVES, DRIVE, RIBBONS, MAIN_PINS, MAIN_RAILS, FAN_NAMES, CARD_FANS, COAX_NAMES, AUDIO,
+  CARDS, FULL_DRIVES, CARD_PAIRS, DRIVES, DRIVE, RIBBONS, MAIN_PINS, MAIN_RAILS, FAN_NAMES, CARD_FANS, COAX_NAMES, AUDIO,
   AUDIO_CAPS, RELAY, RELAY_POLES, RELAY_CHIP, ADDRESS,
 } from './circuit-parts.js';
 
@@ -2978,7 +2978,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     const [, most] = DRIVES.find(([least]) => room >= least) || [0, 1];
     const drives = () => parts.filter((part) => part.type === 'm2');
     while (drives().length < most) {
-      const others = room >= FULL_DRIVES ? shuffle(['PCIE X16', 'PCIE X4', 'PCIE X1'].filter((name) => !parts.some((part) => part.label === name))) : [];
+      const others = room >= CARD_PAIRS ? shuffle(['PCIE X16', 'PCIE X4', 'PCIE X1'].filter((name) => !parts.some((part) => part.label === name))) : [];
       if (!expansion([...others.map((name) => [name, 'M.2']), ['M.2']], portsOnTop)) break;
     }
     if (drives().length < 2) return;
@@ -3001,8 +3001,10 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   if (tight) {
     const [x0, y0] = (!small && openSpot(12, 12, 0)) || [-1, -1]; // and for the buzzer
     if (x0 > 0) promised.push(hold({ x0, y0, x1: x0 + 12, y1: y0 + 12 }));
+    // (A full-sized drive needs a long stretch the regulators would take: it goes first.)
+    if (room >= FULL_DRIVES) slots();
     regulators(small ? 2 : 3, power || [0, 0]);
-    slots();
+    if (room < FULL_DRIVES) slots();
     memory();
   }
   // The regulators go by the power corner, and on a big screen some more elsewhere. A
@@ -3017,6 +3019,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     memory();
     repeatedBlock();
     if (kind !== 'laptop') slots(); // (tried again without one: `ports` below)
+    if (kind === 'control') moreDrives(); // (its full-sized ones need room the edge connectors and headers would take)
     if (edges) edgeConnectors(room >= TWO_COLUMNS ? 3 : 2, portsOnTop);
   } else if (!phone && !roomy) {
     // A smaller board has room for one or two of these, not the same ones every time.
@@ -3230,7 +3233,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   const missing = needs.filter((what) => !parts.some((part) => [part.label, part.type, part.kind].includes(what) || part[what]))
     .reduce((sum, what) => sum + (what === 'reg' ? NO_REGULATOR : 1), 0)
     + (kind === 'control' && roomy && parts.filter((part) => part.type === 'reg').length < (small ? 2 : 3) ? 1 : 0) + (hidden ? 1 : 0)
-    + (kind === 'control' && room >= FULL_DRIVES && parts.filter((part) => part.type === 'm2').length < DRIVES[0][1] ? 1 : 0); // (all of a 4K screen's drives)
+    + (kind === 'control' && room >= DRIVES[0][0] && parts.filter((part) => part.type === 'm2').length < DRIVES[0][1] ? 1 : 0); // (all of a big screen's drives)
   yield {
     missing,
     hero: Boolean(cpu && cpu.hero),
