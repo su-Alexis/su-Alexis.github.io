@@ -37,7 +37,13 @@ import { hookline } from './hookline.js';
 // the password policy and the firewall.
 import { AD_TOOLS } from './ad-tools.js';
 import { securityLog } from './winevents.js';
-const LAB_TOOLS = Object.freeze({ ...MAIL_TOOLS, hookline: Object.freeze({ vm: 'ubuntu-red', run: hookline, package: null }) });
+// The red team's spray tool (Spray and pray, Act 1), on parrot01.
+import { drizzle } from './drizzle.js';
+const LAB_TOOLS = Object.freeze({
+  ...MAIL_TOOLS,
+  hookline: Object.freeze({ vm: 'ubuntu-red', run: hookline, package: null }),
+  drizzle: Object.freeze({ vm: 'parrot01', run: drizzle, package: null }),
+});
 
 // The network commands' pacing (owner request, October 11, 2026): their lines arrive over
 // time, like the real tools, through the console's streaming (each line's ms). Applied
@@ -715,6 +721,7 @@ const LINUX_HELP = Object.freeze({
   passwd: { usage: 'passwd -S|-l|-u <user>', about: 'Show, lock or unlock an account (needs sudo).', onVm: 'mail01' },
   service: { usage: 'service dnsmasq restart|reload|status', about: 'Restart the resolver so its configuration goes live.', onVm: 'router01' },
   hookline: { usage: 'hookline <command>', about: "The red team's campaign tool for this authorized test (hookline help lists its commands).", onVm: 'ubuntu-red' },
+  drizzle: { usage: 'drizzle <command>', about: "The red team's password-spray tool for this authorized test (drizzle help lists its commands).", onVm: 'parrot01' },
   ufw: { usage: 'ufw status | ufw [delete] deny from <address>', about: "Show or change this machine's firewall (needs sudo). deny drops the packets.", needs: 'ufw' },
   whoami: { usage: 'whoami', about: 'Print the user you are logged in as.' },
   id: { usage: 'id', about: 'Print your user and group ids.' },
@@ -1115,6 +1122,7 @@ const BASH = Object.freeze({
   passwd: (args, g) => mailTool('passwd', args, g),
   service: (args, g) => mailTool('service', args, g),
   hookline: (args, g) => mailTool('hookline', args, g),
+  drizzle: (args, g) => mailTool('drizzle', args, g),
   // ufw ships with Ubuntu (desktop and server); elsewhere the shell does not know it.
   ufw: (args, g) => (hasUfw(g) ? ufw(g, args) : { lines: [err(g.image.shell === 'ash' ? '-ash: ufw: not found' : 'bash: ufw: command not found')], failed: true }),
   whoami: (args, g) => ({ lines: [out(isRoot(g) ? 'root' : g.vm.user)] }),

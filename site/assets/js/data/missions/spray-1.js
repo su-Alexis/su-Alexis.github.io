@@ -46,6 +46,7 @@ export const SPRAY_1 = Object.freeze({
       briefing: Object.freeze([
         "After the phishing test, Corp wants to know whether any of its passwords can simply be guessed. You are the red team again, working from parrot01.",
         'Read the rules of engagement and the in-scope account list in your home folder first. One guess per account, then stop: a spray stays slow and quiet so it locks nobody out.',
+        'Your spray tool is drizzle (drizzle help). dc01 must be powered on.',
       ]),
     }),
     Object.freeze({
@@ -54,7 +55,7 @@ export const SPRAY_1 = Object.freeze({
       title: 'The alert',
       briefing: Object.freeze([
         "Corp's monitoring flagged a burst of failed Kerberos sign-ins on dc01. You are on the domain controller itself, signed in as Administrator.",
-        "Read the Security log (Event Viewer, or Get-WinEvent in PowerShell), keep a copy, then contain the account and raise the bar. Conclusions stay narrow: say what the events show, not more.",
+        "Read the Security log (Event Viewer from the Start menu, or Get-WinEvent in PowerShell), keep a copy, then contain the account and raise the bar. Conclusions stay narrow: say what the events show, not more.",
       ]),
     }),
   ]),
@@ -69,6 +70,90 @@ export const SPRAY_1 = Object.freeze({
         'A spray is only a test while it stays inside its scope.',
         'The rules and the account list are text files in your home folder. ls shows them.',
         'Type: cat ~/rules-of-engagement-1047.txt',
+      ]),
+    }),
+    Object.freeze({
+      id: 'find-dc',
+      act: 'red',
+      text: "Find Corp's domain controller and its Kerberos and LDAP ports.",
+      needs: Object.freeze(['dc01']),
+      when: Object.freeze({ match: 'all', programs: Object.freeze(['nmap']), target: Object.freeze(['dc01']) }),
+      hints: Object.freeze([
+        'A domain controller answers Kerberos on 88 and LDAP on 389.',
+        'dc01.corp.example is in the rules. Scan just those ports.',
+        'Type: nmap -p 88,389 dc01.corp.example',
+      ]),
+    }),
+    Object.freeze({
+      id: 'spray',
+      act: 'red',
+      text: 'Spray the approved password once at every in-scope account.',
+      needs: Object.freeze(['dc01']),
+      when: Object.freeze({ match: 'all', commands: Object.freeze(['drizzle spray dc01.corp.example']), evidence: Object.freeze(['e-dc01-kerb-ok-svc-backup-parrot01']) }),
+      hints: Object.freeze([
+        'One guess per account, one round: a spray stays under every lockout threshold.',
+        'drizzle users shows the in-scope list; drizzle spray runs the round against dc01.',
+        'Type: drizzle spray dc01.corp.example',
+      ]),
+    }),
+    Object.freeze({
+      id: 'use',
+      act: 'red',
+      text: 'Use the account once, as the rules allow: one read-only directory query.',
+      needs: Object.freeze(['dc01']),
+      when: Object.freeze({ match: 'all', evidence: Object.freeze(['e-dc01-logon-net-svc-backup-parrot01']) }),
+      hints: Object.freeze([
+        'Showing reach is part of the test, and the rules say how far: read, never change.',
+        "drizzle ldap runs the one query: who is in Domain Admins?",
+        'Type: drizzle ldap svc-backup "Domain Admins"',
+      ]),
+    }),
+    Object.freeze({
+      id: 'findings',
+      act: 'red',
+      text: 'Write up the spray for the client.',
+      dependsOn: Object.freeze(['use']),
+      when: Object.freeze({ match: 'all', commands: Object.freeze(['drizzle report']) }),
+      ask: Object.freeze({
+        questions: Object.freeze([
+          q({
+            id: 'result',
+            prompt: 'What did the spray find?',
+            options: Object.freeze([
+              opt('one', 'One of nine accounts answered: svc-backup, a service account'),
+              opt('none', 'No account answered'),
+              opt('all', 'Every account answered'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['one']) }),
+          }),
+          q({
+            id: 'trace',
+            prompt: "What will dc01's Security log show the blue team? Choose all.",
+            multiple: true,
+            options: Object.freeze([
+              opt('failures', 'Eight 4771 failures, one per account, from parrot01'),
+              opt('ticket', 'A 4768 ticket for svc-backup'),
+              opt('logon', "A 4624 network sign-in as svc-backup"),
+              opt('password', 'The password that worked'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['failures', 'ticket', 'logon']) }),
+          }),
+          q({
+            id: 'advice',
+            prompt: 'What would you recommend to Corp?',
+            options: Object.freeze([
+              opt('service', 'Reset forgotten service accounts, require long passwords, and alert on many failures from one address'),
+              opt('lockout', 'A lockout threshold alone will stop sprays'),
+              opt('nothing', 'Nothing: one weak password is not a problem'),
+            ]),
+            answer: Object.freeze({ fixed: Object.freeze(['service']) }),
+          }),
+        ]),
+      }),
+      hints: Object.freeze([
+        'A test is only useful if the client can trace it and close it.',
+        'drizzle report summarises the round. Every guess left an event on dc01.',
+        'Type: drizzle report, then answer in Tickets.',
       ]),
     }),
     // ---------- Act 2: blue, on dc01 ----------
@@ -106,7 +191,7 @@ export const SPRAY_1 = Object.freeze({
       }),
       hints: Object.freeze([
         'Failed Kerberos sign-ins are event 4771 in the Security log.',
-        'Event Viewer: Windows Logs > Security, then Filter Current Log with 4771. Or Get-WinEvent in PowerShell with an XPath filter.',
+        'Event Viewer (Start menu): Winbows Logs > Security, then Filter Current Log with 4771. Or Get-WinEvent in PowerShell with an XPath filter.',
         'In PowerShell: Get-WinEvent -LogName Security -FilterXPath "*[System[EventID=4771]]", then answer in Tickets.',
       ]),
     }),
