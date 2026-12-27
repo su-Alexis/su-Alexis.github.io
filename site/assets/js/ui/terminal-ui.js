@@ -525,7 +525,7 @@ export function mountTerminal(primaryRoot) {
       else list.push({ pid: 310, user: 'root', name: 'vmm', cmd: hypervisorJob.cmd, tty: '?', cpu: est(hypervisorJob.cpu * left, 4), mem: hypervisorJob.mem, kind: 'vmm' });
     }
     const scramble = scrambleProcess();
-    if (scramble) list.push({ pid: 2301, user: TERMINAL_USER, name: 'statusd', cmd: `statusd --tags ${scramble.tags}`, tty: '?', cpu: est(0.4 * scramble.tags, 0.3), mem: 0.2, kind: 'scramble' });
+    if (scramble) list.push({ pid: 2301, user: TERMINAL_USER, name: 'statusd', cmd: `statusd --tags ${scramble.tags}${scramble.name ? ' --name' : ''}`, tty: '?', cpu: est(0.4 * (scramble.tags + (scramble.name ? 1 : 0)), 0.3), mem: 0.2, kind: 'scramble' });
     if (btop) list.push({ pid: btop.pid, user: TERMINAL_USER, name: 'btop', cmd: 'btop', tty: btop.shellId, cpu: est(1.2, 0.6), mem: 0.8, kind: 'btop' });
     // A fork bomb in progress: bash forks multiplying until they take the whole CPU.
     if (html.classList.contains('fork-bomb')) {
