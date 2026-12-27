@@ -31,6 +31,13 @@ const MIN_PARTS = 3;
 const MAX_PARTS = 40;
 const MAX_PULSES = 240; // data on the nets
 const MAX_AMBIENT = 110; // pulses on stubs, resistors and escaping buses at once
+// That was set for screens up to 1440p. A 4K one shows 2.25 times as much board, and with the
+// same cap its quiet lines queued for their turns: the boot code display took 25 to 98 seconds
+// to reach 42, against 11 to 33 at 1440p and 1080p. So above 1440p the cap grows with the
+// window (grown; December 27, 2026, as the wallpaper had done for itself), the lines in view
+// light as densely as on a 1440p screen, and the display gets there in 12 to 20 seconds.
+const UP_TO = 2560 * 1440; // px
+const grown = (cap, px) => Math.round(cap * Math.max(1, px / UP_TO));
 const PHASE_STEP = [0.26, 0.34]; // seconds between one phase of the power corner and the next, fixed for a board
 const REGULATOR_ROUND = [1.7, 2.3]; // seconds for all the voltage regulators to take a turn, fixed for a board
 // A control board's relays (relayBank in circuit-layout.js): seconds from its chip's word to
@@ -3104,7 +3111,7 @@ export function startCircuit({ still = false, resume = false } = {}) {
         quiet = traces.filter((trace) => !isNet(trace));
         const switchers = new Set(quiet.filter((trace) => trace.role === 'gate').map((trace) => trace.chip));
         reactions = makeReactions(all, traffic, { visible: seen, switchers });
-        ambient = makeAmbient(quiet, { visible: inView });
+        ambient = makeAmbient(quiet, { visible: inView, cap: grown(MAX_AMBIENT, width * height) });
         lights = makeLights(chips, { visible: (dot) => dot.x <= width + 4 && dot.y <= height + 4 });
         leds = makeLeds(chips);
         codes = makeCodes(chips, { booting: session.fresh && !still });
