@@ -57,7 +57,7 @@ import {
   REGULATOR_COILS, RAILS, REGULATOR_PITCH, REGULATOR_LONG, TWO_COLUMNS, FOLD_LEAST, LANE_FOLD,
   MEMORY_HOSTS, SERIES_SHARE, BEADS, PLATE, PLATE_AT, PLATE_MARGIN, PORTS, PORT_WIDTH, PORTS_REST,
   PAIR_PITCH, SLOTS, SLOT_DEEP, SLOT_KEY, CARD_DEEP, SUPPLY_CONTACTS, VRAM, DRIVE_ROOM, SLOT_HOSTS,
-  CARDS, DRIVE, RIBBONS, MAIN_PINS, MAIN_RAILS, FAN_NAMES, CARD_FANS, COAX_NAMES, AUDIO,
+  CARDS, FULL_DRIVES, DRIVE, RIBBONS, MAIN_PINS, MAIN_RAILS, FAN_NAMES, CARD_FANS, COAX_NAMES, AUDIO,
   AUDIO_CAPS, RELAY, RELAY_POLES, RELAY_CHIP, ADDRESS,
 } from './circuit-parts.js';
 
@@ -1669,7 +1669,7 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     const boxes = [[boxOf([at(1, first - 1), at(reach, first + across + 1)]), 0], [boxOf([at(near, v0), at(far, v0 + spec.long)]), 2]];
     let card = null;
     if (spec.type === 'm2') {
-      const lengths = CARDS.slice(0, seenCols * seenRows >= 15000 && random() < 0.6 ? 2 : 1);
+      const lengths = room >= FULL_DRIVES ? CARDS.slice(-1) : CARDS.slice(0, room >= 15000 && random() < 0.6 ? 2 : 1);
       card = { from: far + 1, to: far + 1 + lengths[lengths.length - 1][1], lengths };
       boxes.push([boxOf([at(card.from, v0 - PLATE_MARGIN), at(card.to + PLATE_MARGIN + 1, v0 + spec.long + PLATE_MARGIN)]), 0]);
     }
@@ -2036,11 +2036,16 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     };
     const back = scale(out, -1);
     const big = length > 18;
-    const deep = big ? 4 : 3; // of the controller
+    const full = length > 30; // a full-sized one (FULL_DRIVES)
+    const deep = full ? 5 : big ? 4 : 3; // of the controller
     const rear = 5 + deep + 1; // where its pins to the memory are
     const front = rear + (big ? 3 : 2); // where the memory's are
-    // One memory chip on the short card, two side by side on the long one.
+    // One memory chip on the short card, two side by side on the longer one, and on the
+    // full-sized one two more behind those, on the same lines run on from the first two: one
+    // channel of the controller's goes to every chip in its row, as memory shares a bus.
     const memory = big ? [[1, 5, [2, 3, 4], [2, 3, 4]], [6, 10, [6, 7, 8], [7, 8, 9]]] : [[1, 9, [3, 4, 5, 6, 7], [3, 4, 5, 6, 7]]];
+    const memoryLong = full ? 7 : big ? 4 : 2; // how long each memory chip is along the card, in cells
+    const nextRow = memoryLong + 5; // from one row's pins to the next one's, three cells past the first's far pins
     const caps = couplingRow(at, from + 1, got, out);
     caps.onCard = true;
     const controller = chip('qfp', 'CTRL', 5, 5 + deep, 1, 9, [
@@ -2060,8 +2065,14 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
       if (i) trace.lane += half;
     }));
     for (const [v1, v2, pins, ends] of memory) {
-      const nand = chip('soic', 'NAND', front + 1, front + (big ? 5 : 3), v1, v2, [{ out: back, pins: across(front, ends) }]);
-      wireAcross(controller, across(rear, pins), nand, across(front, ends), out);
+      const depths = full ? [front, front + nextRow] : [front];
+      let behind = [controller, across(rear, pins)];
+      for (const [i, k] of depths.entries()) {
+        const sides = [{ out: back, pins: across(k, ends) }, ...(i < depths.length - 1 ? [{ out, pins: across(k + memoryLong + 2, ends) }] : [])];
+        const nand = chip('soic', 'NAND', k + 1, k + 1 + memoryLong, v1, v2, sides);
+        wireAcross(behind[0], behind[1], nand, across(k, ends), out);
+        if (sides[1]) behind = [nand, sides[1].pins];
+      }
     }
     // The posts to be seen: the one its screw goes in, and any for longer cards beyond it.
     const post = ([text, k]) => ({ text, at: at(from + k, v0 + long / 2), side: turn90(out, 1) });
@@ -2069,7 +2080,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
     cards.push({
       ...boxOf([at(from, v0), at(card.to, v0 + long)]), out, notch: slot.notch, key: slot.key,
       drive: boxOf([at(from, v0), at(from + length, v0 + long)]),
-      name: { text: DRIVE, at: at(from + length / 2 - 0.5, v0 + long - 1), turned: out[1] !== 0 },
+      // (On the full-sized one its chips leave no side free, but they leave the far end.)
+      name: full ? { text: DRIVE, at: at(from + length - 4.5, v0 + long / 2), turned: out[1] === 0 } : { text: DRIVE, at: at(from + length / 2 - 0.5, v0 + long - 1), turned: out[1] !== 0 },
       posts: [used, ...longer].map(post),
     });
   }
@@ -2956,6 +2968,17 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
       return;
     }
     expansion(kind === 'laptop' || (kind === 'control' && !roomy) ? [['M.2']] : [...pairs, ['M.2'], ...(roomy ? [['PCIE X4']] : []), ['PCIE X1']], portsOnTop);
+    // A 4K screen has room for a second drive, full-sized like the first, on a chip of its own
+    // and with a slot beside it of a size the board has no slot of yet (owner request,
+    // December 27, 2026: the board could be filled out better there). As on a real board they
+    // are numbered from the one nearest the processor.
+    if (room < FULL_DRIVES || parts.filter((part) => part.type === 'm2').length !== 1) return;
+    const others = shuffle(['PCIE X16', 'PCIE X4', 'PCIE X1'].filter((name) => !parts.some((part) => part.label === name)));
+    expansion([...others.map((name) => [name, 'M.2']), ['M.2']], portsOnTop);
+    const drives = parts.filter((part) => part.type === 'm2');
+    if (drives.length < 2) return;
+    const near = (part) => (cpu ? Math.hypot(centre(part)[0] - centre(cpu)[0], centre(part)[1] - centre(cpu)[1]) : 0);
+    drives.sort((a, b) => near(a) - near(b)).forEach((slot, i) => { slot.label = `M.2_${i + 1}`; });
   };
   const radio = kind === 'router' || kind === 'laptop' ? () => radioGroup(kind === 'router') : null;
   // What makes it the kind of board it is (KINDS). On a smaller one a radio comes before
@@ -3200,7 +3223,8 @@ function* layOut(cols, rows, partCount, view, { phone, extras, cramped, again, k
   const hidden = spaces.length > 0 && !parts.some((part) => part.type === 'digits' && spaces.some((box) => part.x0 >= box.x0 && part.y0 >= box.y0 && part.x1 <= box.x1 && part.y1 <= box.y1));
   const missing = needs.filter((what) => !parts.some((part) => [part.label, part.type, part.kind].includes(what) || part[what]))
     .reduce((sum, what) => sum + (what === 'reg' ? NO_REGULATOR : 1), 0)
-    + (kind === 'control' && roomy && parts.filter((part) => part.type === 'reg').length < (small ? 2 : 3) ? 1 : 0) + (hidden ? 1 : 0);
+    + (kind === 'control' && roomy && parts.filter((part) => part.type === 'reg').length < (small ? 2 : 3) ? 1 : 0) + (hidden ? 1 : 0)
+    + (kind === 'control' && room >= FULL_DRIVES && parts.filter((part) => part.type === 'm2').length < 2 ? 1 : 0); // (both of a 4K screen's drives)
   yield {
     missing,
     hero: Boolean(cpu && cpu.hero),
