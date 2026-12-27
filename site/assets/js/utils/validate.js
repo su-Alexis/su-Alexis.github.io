@@ -12,7 +12,10 @@ const fail = (reason) => Object.freeze({ ok: false, reason });
 // C0 controls (U+0000-U+001F), DEL (U+007F) and C1 controls (U+0080-U+009F).
 // Tabs and pasted newlines are rejected too; Enter submits separately.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
-const COMMAND_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// Up to 40 characters: room for the longest cmdlet the lab simulates,
+// Set-ADDefaultDomainPasswordPolicy (33; realism review, December 27, 2026). Names are
+// still only compared with each shell's fixed table.
+const COMMAND_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const ASCII_ONLY = /^[\x20-\x7e]*$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 

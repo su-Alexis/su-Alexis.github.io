@@ -12,5 +12,8 @@ import { RED_1 } from './red-1.js';
 import { RED_2 } from './red-2.js';
 import { BLUE_1 } from './blue-1.js';
 import { PHISH_1 } from './phish-1.js';
+// Spray and pray (spray-1.js, December 26, 2026), the second purple mission: red on
+// parrot01, then blue on dc01.
+import { SPRAY_1 } from './spray-1.js';
 
-export const MISSIONS = Object.freeze([WS01_BASELINE, RED_1, RED_2, BLUE_1, PHISH_1]);
+export const MISSIONS = Object.freeze([WS01_BASELINE, RED_1, RED_2, BLUE_1, PHISH_1, SPRAY_1]);

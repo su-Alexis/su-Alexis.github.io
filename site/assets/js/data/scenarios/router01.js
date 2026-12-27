@@ -37,7 +37,7 @@ export const ROUTER01 = Object.freeze({
       file: DNS_LOG,
       line: 'Oct 11 {time} dnsmasq[812]: query[A] login.c0rp.example from {ip}\nOct 11 {time} dnsmasq[812]: forwarded login.c0rp.example to 192.0.2.53\nOct 11 {time} dnsmasq[812]: reply login.c0rp.example is 198.51.100.31',
     }),
-    // The finale: the same lookup once address=/c0rp.example/ is live (NXDOMAIN).
+    // The finale: the same lookup once local=/c0rp.example/ is live (NXDOMAIN).
     Object.freeze({
       id: 'dns-lure-sinkholed', service: 'dns', method: 'A', path: 'login.c0rp.example', state: Object.freeze({ dns: 'sinkhole' }),
       file: DNS_LOG,
