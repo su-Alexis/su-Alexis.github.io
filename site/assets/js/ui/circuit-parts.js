@@ -842,21 +842,25 @@ export const SLOT_HOSTS = ['SoC', 'FPGA', 'WAFF-1']; // chips that run them, if 
 // name says how wide and how long the card is, in millimetres (22 by 30, 22 by 42, 22 by 80),
 // at 2 mm to a cell. There is always a drive in it (plugIn; owner request, December 25, 2026:
 // an empty one looked odd), the shorter kind 42% of the time where either of the first two
-// would fit. The last is the full-sized one most desktop drives are: on a 4K screen there are
-// two drives, both of that size (FULL_DRIVES; owner request, December 27, 2026: "maybe two
-// m.2s and have them more full sized").
+// would fit. The last is the full-sized one most desktop drives are, and the only one from a
+// whole 1080p screen up (FULL_DRIVES; owner requests, December 27, 2026: "maybe two m.2s and
+// have them more full sized", then "make sure the 2k m.2s are also full sized and that the 1k
+// is also full sized we don't want the short sized m.2s"). An ordinary 1080p browser window
+// shows about 18,000 cells: a full-sized drive there left one board in fifteen with no drive at
+// all and took about a second longer to lay out, so it keeps the shorter ones, as smaller do.
 export const CARDS = Object.freeze([['2230', 15], ['2242', 21], ['2280', 40]]);
-export const FULL_DRIVES = 45000; // cells in view from which a board has those: a 4K screen's, at up to 125% (1440p is about 33,000)
+export const FULL_DRIVES = 19000; // cells in view from which a board's drives are full-sized (a whole 1080p screen has 20,736)
+export const CARD_PAIRS = 45000; // and from which each one past the first comes with a card slot (a 4K screen's, at up to 125%)
 // How many drives a board has at most, by the cells in view: [from, drives] (owner request,
 // December 27, 2026: "3 m.2's in the 4k version comfortably ... if it fits in 2k that would be
 // awesome as well and 1k can have 2 or 1 depending what fits comfortably", as the owner's own
 // desktop has three). The first goes in with the slots, the others once the parts that need a
 // place of their own are in (moreDrives), and where they crowd out anything a board always has
-// (EVERY) another layout is tried. Measured on desktop windows: three every time at 4K and at
-// 1440p; at 1080p, where the parts a board always has leave little room, two on about one board
-// in ten in a full-screen window and one in thirty in an ordinary one, and one on the rest.
-// A 4K board without all three is laid out again.
-export const DRIVES = Object.freeze([[FULL_DRIVES, 3], [TWO_COLUMNS, 3], [15000, 2]]);
+// (EVERY) another layout is tried. Measured on desktop windows, all full-sized from 1440p up:
+// three every time at 4K and at 1440p; on a whole 1080p screen one, and two on about one board
+// in thirty; in an ordinary 1080p window two of the shorter ones on about one in twenty, and one
+// on the rest. A board from 1440p up without all three is laid out again.
+export const DRIVES = Object.freeze([[TWO_COLUMNS, 3], [15000, 2]]);
 export const DRIVE = 'WAFF-SSD 42GB'; // printed on it; invented, like the name plate
 export const RIBBONS = ['LCD', 'CAM', 'KBD']; // what a ribbon cable goes to (ribbon)
 // The main power plug (mainPower), pin by pin along its inner row: the supplies, each on a
