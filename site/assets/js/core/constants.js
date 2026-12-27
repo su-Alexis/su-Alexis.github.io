@@ -21,6 +21,10 @@ export const LIMITS = Object.freeze({
   eventFilterRaw: 64,
   eventFilterIds: 10,
   eventFilterDigits: 5,
+  // The Group Policy editor's number fields (ui/guest-gpme.js, December 27, 2026): raw
+  // length, and digits.
+  policyValueRaw: 8,
+  policyValueDigits: 3,
 });
 
 // Presentation layers. Unlock state controls presentation only, never authorization.

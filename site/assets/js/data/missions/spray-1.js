@@ -296,7 +296,7 @@ export const SPRAY_1 = Object.freeze({
     Object.freeze({
       id: 'policy',
       act: 'blue',
-      text: 'Raise the bar in the Default Domain Policy: longer passwords and a lockout threshold, applied.',
+      text: 'Raise the bar in the Default Domain Policy, with longer passwords and a lockout threshold, and apply it.',
       // Edited in the GPO and applied to the domain (gpupdate): a change made only on the
       // domain object would be put back at the next refresh.
       when: Object.freeze({ match: 'all', labStates: Object.freeze({ dc01: POLICY }) }),

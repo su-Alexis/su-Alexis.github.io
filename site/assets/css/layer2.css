@@ -7669,3 +7669,593 @@ button.ed-menu:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------- Group Policy Management: dc01's Default Domain Policy (ui/guest-gpme.js) ----------
+   Spray and pray (#1047, December 27, 2026). The Group Policy Management Console and its
+   editor in the light classic look Server Manager and Event Viewer (.ev above) use on dc01:
+   a menu bar, the console tree beside the selected item's pane (the GPO's Scope tab, or the
+   editor's Policy / Policy Setting list), and Properties panels that sit over the editor as
+   the real dialogs do (the script marks the editor behind them inert). The .gp root is a
+   named size container: a narrow window turns the tree into one breadcrumb line (the last
+   open folder, then its items), lets the list's text wrap and the panels fill the width,
+   with no script measuring anything. The Start menu icon (a policy page with a gear) is
+   drawn here in CSS, nothing copied. */
+.win-icon-gpmc .win-icon-glyph {
+  position: relative;
+  width: 30px;
+  margin: 0 5px;
+  border-radius: 2px;
+  background:
+    linear-gradient(#3a7d44, #3a7d44) top / 100% 7px no-repeat,
+    repeating-linear-gradient(180deg, transparent 0 4px, #9aa7b8 4px 5px) 5px 11px / 55% 18px no-repeat,
+    #fbfbfb;
+}
+
+/* The gear: a ring of dotted teeth round a hub. */
+.win-icon-gpmc .win-icon-glyph::after {
+  content: "";
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  width: 17px;
+  height: 17px;
+  border: 3px dotted #2b5797;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fbfbfb 0 2px, #2b5797 2.5px);
+}
+
+.gp {
+  container: gp / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #fff;
+  color: #1b1b1b;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.gp p {
+  margin: 0;
+}
+
+.gp ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gp button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.gp button:disabled {
+  color: #8a8a8a;
+  cursor: default;
+}
+
+.gp-menubar {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  padding: 3px 10px;
+  border-bottom: 1px solid #dadada;
+  background: #f5f5f5;
+}
+
+/* The editor's caption: Back to the console, then the editor's name. */
+.gp-caption {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid #dadada;
+  background: #f0f4f9;
+}
+
+.gp .gp-caption-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gp-back {
+  flex: none;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid #adadad;
+  border-radius: 2px;
+  background: #e1e1e1;
+}
+
+.gp-back::before {
+  content: "\2190";
+  margin-right: 5px;
+}
+
+.gp-back:hover {
+  border-color: #0078d4;
+  background: #e5f1fb;
+}
+
+.gp-main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 2.4fr);
+  min-height: 0;
+}
+
+/* The tree: one open branch. Open folders carry the expanded mark; a closed folder the
+   collapsed one; the leaves (the GPO link, the policy areas) a small icon. */
+.gp-tree {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 4px;
+  border-right: 1px solid #dadada;
+}
+
+.gp-tree-list .gp-tree-list {
+  padding-left: 14px;
+}
+
+.gp-node-label {
+  display: block;
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gp button.gp-node-label {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+
+.gp button.gp-node-label:hover {
+  background: #e5f3ff;
+}
+
+.gp-node-label.is-open::before,
+.gp-node-label.is-folder:not(.is-open)::before {
+  content: "\25BE";
+  margin-right: 5px;
+  color: #666;
+}
+
+.gp-node-label.is-folder:not(.is-open)::before {
+  content: "\25B8";
+}
+
+/* The GPO link: a small policy page with a green band. */
+.gp-node-label.is-link::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 11px;
+  margin-right: 5px;
+  border: 1px solid #6d7b8d;
+  background: linear-gradient(#3a7d44 0 3px, #fff 3px);
+  vertical-align: -2px;
+}
+
+/* A policy area: a small folder. */
+.gp-node-label.is-area::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 9px;
+  margin-right: 5px;
+  border: 1px solid #c79a2b;
+  border-radius: 1px;
+  background: #f2c14e;
+  vertical-align: -1px;
+}
+
+.gp .gp-node-label.is-current {
+  background: #cce8ff;
+  box-shadow: inset 0 0 0 1px #99d1ff;
+}
+
+.gp-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The console's pane: the GPO's name with Edit..., its tabs, then the Scope tab. */
+.gp-pane-head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid #dadada;
+  background: #f0f0f0;
+}
+
+.gp .gp-pane-title {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gp-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid #dadada;
+}
+
+.gp-tab {
+  margin-bottom: -1px;
+  padding: 3px 12px;
+  border: 1px solid transparent;
+  color: #4c4c4c;
+}
+
+.gp-tab.is-current {
+  border-color: #dadada;
+  border-bottom-color: #fff;
+  background: #fff;
+  color: #1b1b1b;
+}
+
+.gp-scope-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 12px 12px;
+}
+
+.gp .gp-section {
+  margin-top: 10px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid #dadada;
+  color: #1f4e8c;
+  font-weight: 600;
+}
+
+.gp .gp-text {
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+
+.gp .gp-none {
+  color: #555;
+}
+
+/* Small tables (links, security filtering, suggested settings): equal columns per row. */
+.gp-table {
+  display: grid;
+  margin-top: 5px;
+  border: 1px solid #dadada;
+}
+
+.gp-table-row {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+
+.gp-table-row.is-head {
+  border-bottom: 1px solid #dadada;
+  background: #f5f5f5;
+  color: #4c4c4c;
+}
+
+.gp-table-cell {
+  min-width: 0;
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+}
+
+/* The editor's list: column headings that stay put, then one row button per policy. */
+.gp-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 4.5rem;
+  overflow: auto;
+}
+
+.gp-columns,
+.gp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(9em, 1fr);
+}
+
+.gp-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
+  border-bottom: 1px solid #dadada;
+  background: #fff;
+  color: #4c4c4c;
+}
+
+.gp-columns .gp-cell {
+  padding: 3px 6px;
+  border-right: 1px solid #e5e5e5;
+}
+
+.gp-row {
+  flex: none;
+  width: 100%;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+
+.gp-row:hover {
+  background: #e5f3ff;
+}
+
+.gp-row.is-picked {
+  border-color: #99d1ff;
+  background: #cce8ff;
+}
+
+.gp-cell {
+  min-width: 0;
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A small policy page in front of each policy's name. */
+.gp-row .gp-policy::before,
+.gp .gp-dialog-policy::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 11px;
+  margin-right: 6px;
+  border: 1px solid #6d7b8d;
+  background: repeating-linear-gradient(180deg, #fff 0 2px, #9aa7b8 2px 3px);
+  vertical-align: -2px;
+}
+
+/* The lab's one hint, quiet under the list. */
+.gp .gp-hint {
+  flex: none;
+  padding: 4px 10px;
+  border-top: 1px solid #e6e6e6;
+  background: #fafafa;
+  color: #555;
+  font-size: 11px;
+}
+
+/* Properties and Suggested Value Changes: grey dialogs centred over the editor. */
+.gp-dialog {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(27rem, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  border: 1px solid #6d6d6d;
+  background: #f0f0f0;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+  transform: translate(-50%, -50%);
+}
+
+.gp-dialog.is-suggest {
+  z-index: 4;
+  width: min(30rem, calc(100% - 16px));
+}
+
+.gp .gp-dialog-title {
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid #dadada;
+  background: #fff;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gp-dialog .gp-tabs {
+  margin: 0 10px;
+  padding: 8px 0 0;
+}
+
+.gp-dialog-body {
+  display: grid;
+  gap: 9px;
+  margin: 10px 10px 0;
+  padding: 12px;
+  border: 1px solid #dadada;
+  background: #fff;
+}
+
+.gp-tabs + .gp-dialog-body {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.gp .gp-dialog-policy {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gp-define {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* The "Define this policy setting" box, drawn here (not a form control). */
+.gp-check {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #333;
+  background: #fff;
+}
+
+.gp-check.is-checked::before {
+  content: "\2713";
+  font-size: 11px;
+  line-height: 1;
+}
+
+.gp-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding-left: 19px;
+}
+
+.gp-input {
+  width: 4.5em;
+  padding: 3px 6px;
+  border: 1px solid #7a7a7a;
+  border-radius: 0;
+  background: #fff;
+  color: #1b1b1b;
+  font: inherit;
+  text-align: right;
+}
+
+.gp-input[aria-invalid='true'] {
+  border-color: #c42b1c;
+}
+
+.gp .gp-problem {
+  padding-left: 19px;
+  color: #c42b1c;
+  font-weight: 600;
+}
+
+.gp .gp-problem:empty {
+  display: none;
+}
+
+.gp .gp-value {
+  padding-left: 19px;
+}
+
+.gp .gp-note {
+  color: #555;
+  font-style: italic;
+}
+
+.gp-dialog-buttons {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  padding: 10px;
+}
+
+.gp-button {
+  min-width: 6.5em;
+  padding: 3px 12px;
+  border: 1px solid #adadad;
+  border-radius: 2px;
+  background: #e1e1e1;
+}
+
+.gp-button:hover:not(:disabled) {
+  border-color: #0078d4;
+  background: #e5f1fb;
+}
+
+.gp-button:disabled {
+  border-color: #cfcfcf;
+  background: #f0f0f0;
+}
+
+.gp button:focus-visible,
+.gp-input:focus-visible {
+  outline: 2px solid #0078d4;
+  outline-offset: -2px;
+}
+
+/* A narrow window: the tree as one breadcrumb line (its last open folder, then the items),
+   the list's text wrapping, the links table without Path, the panels the window's width. */
+@container gp (max-width: 640px) {
+  .gp-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .gp-tree {
+    padding: 3px 6px;
+    border-right: 0;
+    border-bottom: 1px solid #dadada;
+  }
+
+  .gp-tree-list,
+  .gp-node {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .gp-tree-list .gp-tree-list {
+    padding-left: 0;
+  }
+
+  .gp-node-label {
+    padding: 1px 4px;
+  }
+
+  .gp .gp-node-label.is-open:not(.is-crumb) {
+    display: none;
+  }
+
+  .gp button.gp-node-label {
+    width: auto;
+  }
+
+  .gp-node-label.is-open::before {
+    content: none;
+  }
+
+  .gp-node-label.is-crumb::after {
+    content: "\203A";
+    margin-left: 6px;
+    color: #666;
+  }
+
+  .gp-columns,
+  .gp-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  }
+
+  .gp-cell {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .gp-col-3 {
+    display: none;
+  }
+
+  .gp-dialog,
+  .gp-dialog.is-suggest {
+    width: calc(100% - 12px);
+    max-height: calc(100% - 12px);
+  }
+}
