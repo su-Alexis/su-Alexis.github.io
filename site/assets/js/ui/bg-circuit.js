@@ -310,17 +310,79 @@ export function makeLeds(parts) {
 
 // The display on a desktop's board that shows how far it has got with starting up (codeDisplay
 // in circuit-layout.js): a new code each time word of one lands on it, these being ones real
-// boards show, in the order they come up. It then stays at the last, the answer (owner's rule).
-// `booting`: false for a board that has been on for a while, or that must keep still.
+// boards show, in the order they come up, ending on the answer (owner's rule). `up` says it
+// has got there, for what waits on the board having started (makeBeeper; the wallpaper's music).
+//
+// Once up it reads out the processor's temperature, as many real boards' displays do after
+// starting (on ASUS boards the BIOS's "Q-Code LED Function" picks this; set to "POST Code Only"
+// the display holds its last code instead). Owner request, December 27, 2026: "fluctuate to different q-codes but it
+// 'defaults' to 42 since the real qcode fluctuates". So 42 is where it idles, in degrees, and
+// now and then it wanders off in whole degrees and comes home: a flicker to 41 or 43, a warm
+// spell of a few degrees, a jump of up to 7 as if something heavy ran for a moment (up fast,
+// down a degree at a time, as a cooler brings it back), or a dip as a fan spins up. Always
+// 40 to 49. It is away about 42% of the time (the owner's rate): the stay at 42 after each trip
+// lasts in proportion to the trip. Still one reading per word that lands on it, so it changes
+// only as a signal arrives, as the boot codes do; it holds 42 for a few readings when it first
+// gets there.
+// `booting`: false for a board that has been on for a while, or that must keep still (a still
+// board has no loop to land anything, so it just shows 42).
 const CODES = ['19', '2B', '4F', '92', 'A2', '42'];
+const IDLE = 42; // degrees: the last code, read as a temperature
+const AWAY = 0.42; // share of readings away from it
+const SETTLE = [4, 7]; // readings at 42 when it first gets there, before its first trip
+// One trip away from 42 and back, as the degrees off it of each reading. It ends back on 0.
+function trip() {
+  const roll = random();
+  if (roll < 0.4) return [random() < 0.7 ? 1 : -1, 0]; // a flicker of a degree
+  const out = [];
+  if (roll < 0.52) out.push(-1, -2); // a fan spins up
+  else if (roll < 0.82) { // a warm spell: up a degree at a time
+    const top = 2 + Math.floor(random() * 2);
+    for (let d = 1; d <= top; d += 1) out.push(d);
+  } else { // something heavy for a moment: up two or three at a time, to 46 to 49
+    const top = 4 + Math.floor(random() * 4);
+    for (let d = 2 + Math.floor(random() * 2); d < top; d += 2 + Math.floor(random() * 2)) out.push(d);
+    out.push(top);
+  }
+  // And back a degree at a time, holding a reading now and then as a real one does.
+  for (let d = out[out.length - 1]; d !== 0;) {
+    if (random() < 0.75) d -= Math.sign(d);
+    out.push(d);
+  }
+  return out;
+}
 export function makeCodes(parts, { booting = false } = {}) {
   const display = parts.find((part) => part.type === 'digits') || null;
-  let at = booting ? 0 : CODES.length - 1;
+  const last = CODES.length - 1;
+  let at = booting ? 0 : last; // the boot code it is on
+  let off = 0; // degrees off 42, once up
+  let ahead = []; // the rest of the trip it is on
+  let away = 0; // readings off 42 on that trip
+  let stay = null; // readings at 42 left, counting the one now (the first stay: SETTLE, rolled when it starts)
   return {
     display,
-    code: () => CODES[at],
+    code: () => (at < last ? CODES[at] : String(IDLE + off)),
+    up: () => at === last,
     poke(part) {
-      if (part === display && at < CODES.length - 1) at += 1;
+      if (part !== display) return;
+      if (at < last) {
+        at += 1;
+        return;
+      }
+      if (ahead.length) {
+        off = ahead.shift();
+        // Home: the stay is in proportion to the trip, for 42% of readings away on average.
+        if (!ahead.length) stay = Math.max(1, Math.round(away * ((1 - AWAY) / AWAY) * (0.5 + random())));
+        return;
+      }
+      if (stay === null) stay = SETTLE[0] + Math.floor(random() * (SETTLE[1] - SETTLE[0] + 1));
+      if (stay > 1) {
+        stay -= 1;
+        return;
+      }
+      ahead = trip();
+      away = ahead.filter((d) => d !== 0).length;
+      off = ahead.shift();
     },
   };
 }
@@ -345,7 +407,7 @@ export function makeBeeper(parts, codes, { booting = false } = {}) {
     // One more, as soon as a signal gets to it; not on top of one that is still going.
     call() { if (buzzer && age >= BEEP) due = true; },
     poke(part) {
-      if (!due || part !== buzzer || (codes.display && codes.code() !== CODES[CODES.length - 1])) return;
+      if (!due || part !== buzzer || (codes.display && !codes.up())) return;
       due = false;
       age = 0;
     },
@@ -1536,7 +1598,12 @@ function drawFrame(b, { pads, vias }) {
 // Seven-segment digits. Each segment as a line across a digit one wide and two tall, and the
 // ones that make up each figure: a at the top, then clockwise, g across the middle.
 const SEGMENTS = Object.freeze({ a: [0, 0, 1, 0], b: [1, 0, 1, 1], c: [1, 1, 1, 2], d: [0, 2, 1, 2], e: [0, 1, 0, 2], f: [0, 0, 0, 1], g: [0, 1, 1, 1] });
-const FIGURES = Object.freeze({ 1: 'bc', 2: 'abged', 4: 'fgbc', 9: 'abcdfg', A: 'abcefg', B: 'cdefg', F: 'aefg' });
+// Every hex figure, as the boot codes and the temperature after them can be any (b and d in
+// lower case, as on real displays, so they do not read as 8 and 0). Exported for tests.
+export const FIGURES = Object.freeze({
+  0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abcdg', 4: 'fgbc', 5: 'acdfg', 6: 'acdefg', 7: 'abc',
+  8: 'abcdefg', 9: 'abcdfg', A: 'abcefg', B: 'cdefg', C: 'adef', D: 'bcdeg', E: 'adefg', F: 'aefg',
+});
 const DIGIT = 0.22; // of the display's width, each across
 function strokeDigits(b, part, code, ink, wide) {
   const [x, y, w, h] = outline(part);

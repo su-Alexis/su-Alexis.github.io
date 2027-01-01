@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { planBoard } from '../site/assets/js/ui/circuit-layout.js';
 import { isNet, heartIsOpen, kindOf, openView, centre, BOARD_KINDS, EVERY } from '../site/assets/js/ui/circuit-parts.js';
-import { startCircuit, makeTraffic, makeReactions, makeAmbient, makeLights, makeLeds, makeCodes, makeBeeper, chipDots, currentThrough } from '../site/assets/js/ui/bg-circuit.js';
+import { startCircuit, makeTraffic, makeReactions, makeAmbient, makeLights, makeLeds, makeCodes, makeBeeper, chipDots, currentThrough, FIGURES } from '../site/assets/js/ui/bg-circuit.js';
 
 // The boards and their lights use random numbers. Here they come from a fixed seed, set
 // again before each test, so a run gives the same result every time and a test that fails
@@ -2106,7 +2106,7 @@ test('a server has a light for each voltage its regulators make, always on, with
   assert.ok(found >= 6, `on most (${found})`);
 });
 
-test('a display counts through the boot codes as word of each comes in, and stays at 42', () => {
+test('a display counts through the boot codes as word of each comes in, ending on 42', () => {
   for (const board of [...ofKind('desktop').slice(0, 3), ...ofKind('control').slice(0, 3)]) {
     const [display] = typed(board, 'digits');
     if (!display) continue;
@@ -2119,20 +2119,82 @@ test('a display counts through the boot codes as word of each comes in, and stay
     const ambient = makeAmbient(quietOf(board), { cap: 110 });
     const shown = [codes.code()];
     let settled = Infinity;
-    for (let t = 0; t < 70; t += 0.05) {
+    for (let t = 0; t < 70 && !codes.up(); t += 0.05) {
       // (Word can land on both its lines at once.)
       for (const landed of ambient.tick(0.05)) {
         codes.poke(landed.part);
         if (codes.code() === shown.at(-1)) continue;
         shown.push(codes.code());
         settled = t;
+        if (codes.up()) break;
       }
     }
     assert.deepEqual(shown, ['19', '2B', '4F', '92', 'A2', '42'], 'each in turn');
     assert.ok(settled > 5 && settled < 50, `slowly enough to follow (${settled.toFixed(0)} s)`);
-    assert.equal(makeCodes(board.chips).code(), '42', 'a board that is already up shows it at once');
+    const already = makeCodes(board.chips);
+    assert.ok(already.code() === '42' && already.up(), 'a board that is already up shows it at once');
   }
   assert.equal(makeCodes([]).display, null);
+});
+
+// After starting, a real board's display often reads out the processor's temperature, which
+// moves (owner request, December 27, 2026: it fluctuates but "defaults" to 42).
+test('once up, the display reads a temperature that idles at 42, away about 42% of the time, and only changes as word lands', () => {
+  const shares = [];
+  const seen = new Set();
+  for (const board of [...ofKind('desktop').slice(0, 4), ...ofKind('control').slice(0, 4)]) {
+    const [display] = typed(board, 'digits');
+    if (!display) continue;
+    const codes = makeCodes(board.chips, { booting: true });
+    const ambient = makeAmbient(quietOf(board), { cap: 110 });
+    const readings = []; // after it is up: what each word that lands on it leaves it showing
+    let upAt = null;
+    let firstMove = null;
+    let home = 0;
+    let away = 0;
+    for (let t = 0; t < 1200; t += 0.05) {
+      const before = codes.code();
+      let landedOnIt = false;
+      for (const landed of ambient.tick(0.05)) {
+        if (landed.part !== display) continue;
+        landedOnIt = true;
+        const was = codes.up();
+        codes.poke(landed.part);
+        if (was) readings.push(codes.code());
+        else if (codes.up()) {
+          upAt = t;
+          readings.push(codes.code());
+        }
+      }
+      assert.ok(codes.code() === before || landedOnIt, 'nothing changes it but word landing on it');
+      if (upAt === null) continue;
+      assert.ok(codes.up(), 'up for good');
+      const code = codes.code();
+      assert.match(code, /^4\d$/, 'in the forties');
+      if (code === '42') home += 0.05;
+      else {
+        away += 0.05;
+        if (firstMove === null) firstMove = t;
+      }
+    }
+    assert.ok(upAt !== null, 'it starts');
+    const first = readings.findIndex((code) => code !== '42');
+    assert.ok(first >= 4 && firstMove - upAt >= 3, `holds 42 a while when it first gets there (${first} readings, ${(firstMove - upAt).toFixed(0)} s)`);
+    for (let i = 1; i < readings.length; i += 1) {
+      assert.ok(Math.abs(Number(readings[i]) - Number(readings[i - 1])) <= 3, `no big jumps (${readings[i - 1]} to ${readings[i]})`);
+    }
+    assert.ok(new Set(readings).size >= 4, `it does move (${[...new Set(readings)]})`);
+    for (const code of readings) seen.add(code);
+    const share = away / (home + away);
+    assert.ok(share > 0.25 && share < 0.6, `away ${(share * 100).toFixed(0)}% of the time`);
+    shares.push(share);
+  }
+  assert.ok(shares.length >= 4, `${shares.length} boards with a display`);
+  const mean = shares.reduce((a, b) => a + b) / shares.length;
+  assert.ok(mean > 0.36 && mean < 0.48, `about 42% away on average (${(mean * 100).toFixed(1)}%)`);
+  assert.ok(seen.has('41') && seen.has('43') && [...seen].some((code) => Number(code) >= 46), `up and down, and sometimes well up (${[...seen].sort()})`);
+  for (const code of seen) assert.ok([...code].every((figure) => FIGURES[figure]), `every figure drawn as itself (${code})`);
+  for (const code of ['19', '2B', '4F', '92', 'A2', '42']) assert.ok([...code].every((figure) => FIGURES[figure]), code);
 });
 
 // ---------- A control board's last small parts ----------
@@ -2218,7 +2280,7 @@ test('the buzzer gives one beep once the board has started, and is silent from t
       assert.ok(rings.every(([spread, level]) => spread >= 0 && spread < 1 && level > 0 && level <= 1));
       assert.equal(silent.rings().length, 0, 'not on a board that was up already');
       if (rings.length && !was) {
-        assert.equal(codes.code(), '42', 'not before it has started');
+        assert.ok(codes.up(), 'not before it has started');
         beeps.push(t);
       }
       was = rings.length > 0;
